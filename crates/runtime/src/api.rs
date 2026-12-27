@@ -582,6 +582,7 @@ async fn add_repo(
     let branches = proposals::effective_branches(&session.context(), &repo, branches)
         .map_err(|e| bad_request(e.0))?;
     if proposals::grant_repo(&state.db, &session.context(), &repo, branches).await? {
+        lifecycle::repo_granted(&state, id, &repo).await;
         state.hub.broadcast_session(id).await;
         state
             .hub
@@ -624,6 +625,7 @@ async fn add_repo_as(
     let branches = proposals::effective_branches(&session.context(), &repo, branches)
         .map_err(|e| bad_request(e.0))?;
     proposals::grant_repo_as(&state.db, &session.context(), &repo, &row, branches).await?;
+    lifecycle::repo_granted(state, id, &repo).await;
     state.hub.broadcast_session(id).await;
     state
         .hub
