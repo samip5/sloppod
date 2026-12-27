@@ -2045,16 +2045,25 @@ async fn default_credential(
     Ok(Json(row.to_api()))
 }
 
-/// Reads again from its forge what one of the user's GitHub or Forgejo tokens reaches, keeping the credential, so a repository it
-/// was given since can be granted with it.
+#[derive(Deserialize)]
+struct Refresh {
+    /// The repositories a Forgejo token is for, a list or one string, when they aren't the ones named before.
+    #[serde(default)]
+    repositories: Option<serde_json::Value>,
+}
+
+/// Reads again from its forge what one of the user's GitHub or Forgejo tokens reaches, keeping the credential, so a
+/// repository it was given since can be granted with it.
 async fn refresh_credential(
     State(state): State<AppState>,
     User(user): User,
     Path(id): Path<Uuid>,
+    body: Option<Json<Refresh>>,
 ) -> ApiResult<impl IntoResponse> {
+    let repositories = body.and_then(|Json(body)| body.repositories);
     match state
         .credentials
-        .refresh_repository_token(&user, id)
+        .refresh_repository_token(&user, id, repositories)
         .await?
     {
         Some(Ok(row)) => Ok(Json(row.to_api())),

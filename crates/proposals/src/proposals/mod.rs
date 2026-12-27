@@ -21,7 +21,7 @@ use opentelemetry::KeyValue;
 use serde_json::{Value, json};
 use sloppod_contracts::forge::{Forge, is_hosted};
 use sloppod_contracts::{
-    Error, Followed, ProposalKind, Repinned, RepoGrant, Result, SessionContext, operation,
+    BOT_ACCOUNT, Error, Followed, PERSONAL_ACCOUNT, ProposalKind, Repinned, RepoGrant, Result, SessionContext, operation,
 };
 use sloppod_protocol::api::{Proposal, ProposalStatus, ReviewPolicy};
 use tracing::Instrument;
@@ -279,13 +279,19 @@ pub async fn prepared(
     Ok(acting_as(kind, session, payload))
 }
 
-/// A prepared payload with `as`, who it acts as.
+/// A prepared payload with `as`, who it acts as, and on a Forgejo whose `account` that is, a bot's or a person's.
 fn acting_as(kind: &dyn ProposalKind, session: &SessionContext, mut payload: Value) -> Value {
-    if let Some(login) = kind
-        .target(&payload)
-        .and_then(|repo| session.repo_acting_as(&repo).map(str::to_owned))
+    if let Some(repo) = kind.target(&payload)
+        && let Some(login) = session.repo_acting_as(&repo)
     {
         payload["as"] = json!(login);
+        if is_hosted(&repo) {
+            payload["account"] = json!(if session.repo_as_person(&repo) {
+                PERSONAL_ACCOUNT
+            } else {
+                BOT_ACCOUNT
+            });
+        }
     }
     payload
 }

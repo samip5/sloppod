@@ -483,6 +483,26 @@ pub fn token_reaches(row: &CredentialRow, wanted: &str) -> Option<String> {
     }
 }
 
+/// A credential's config with the `repositories` the user names now, if they do, which only a Forgejo's token takes;
+/// none named has them read from the Forgejo.
+fn with_repositories(
+    row: &CredentialRow,
+    repositories: Option<Value>,
+) -> Result<serde_json::Map<String, Value>, Invalid> {
+    let mut config = row.config.as_object().cloned().unwrap_or_default();
+    if let Some(repositories) = repositories {
+        if row.kind != FORGEJO {
+            return Err(Invalid(
+                "only a Forgejo token comes with the `repositories` it's for".into(),
+            ));
+        }
+        config.insert("repositories".into(), repositories);
+        let named = !listed_names(&config, "repositories").is_empty();
+        config.insert("listed".into(), named.into());
+    }
+    Ok(config)
+}
+
 /// The params of a writable grant of `repo` to `session` ([`writable_repo_params`]) that it acts on with `token`, or
 /// with the GitHub App.
 pub fn acting_repo_params(
@@ -748,19 +768,11 @@ impl Credentials {
         if secret.trim().is_empty() {
             return Ok(Some(Err(Invalid("a secret is required".into()).into())));
         }
-        let mut config = row.config.as_object().cloned().unwrap_or_default();
+        let mut config = match with_repositories(&row, repositories) {
+            Ok(config) => config,
+            Err(why) => return Ok(Some(Err(why.into()))),
+        };
         config.remove(REJECTED);
-        if let Some(repositories) = repositories {
-            if row.kind != FORGEJO {
-                return Ok(Some(Err(Invalid(
-                    "only a Forgejo token comes with the `repositories` it's for".into(),
-                )
-                .into())));
-            }
-            config.insert("repositories".into(), repositories);
-            let named = !listed_names(&config, "repositories").is_empty();
-            config.insert("listed".into(), named.into());
-        }
         let new = NewCredential {
             kind: row.kind.clone(),
             name: row.name.clone(),
@@ -1683,28 +1695,18 @@ impl Credentials {
         )
     }
 
-    /// Asks a repository token's forge what it is and reaches, as the credential's config.
-    async fn inspect_repository_token(
-        &self,
-        row: &CredentialRow,
-        token: &str,
-    ) -> anyhow::Result<Result<Value, Invalid>> {
-        if row.kind == FORGEJO {
-            let config = row.config.as_object().cloned().unwrap_or_default();
-            return self.inspect_forgejo(&config, token).await;
-        }
-        self.inspect_user_token(token).await
-    }
-
     /// Reads again from its forge what one of the owner's repository tokens reaches, and keeps it on the same
     /// credential, so the grants naming it see it. `None` if it isn't one of theirs; `Some(Err(_))` if the forge
-    /// refuses the token, which leaves the credential as it was.
+    /// refuses the token, which leaves the credential as it was. A Forgejo's can be read for other `repositories` than
+    /// the user named before, say after one was renamed; refusing those says nothing of the token's standing.
     pub async fn refresh_repository_token(
         &self,
         owner: &str,
         id: Uuid,
+        repositories: Option<Value>,
     ) -> anyhow::Result<Option<Result<CredentialRow, Invalid>>> {
-        self.refresh_repository_token_under(owner, id, None).await
+        self.refresh_repository_token_under(owner, id, repositories, None)
+            .await
     }
 
     /// [`Credentials::refresh_repository_token`]; under `lease`, it keeps what it read only while the replica still holds
@@ -1713,13 +1715,25 @@ impl Credentials {
         &self,
         owner: &str,
         id: Uuid,
+        repositories: Option<Value>,
         lease: Option<&sloppod_db::jobs::Lease>,
     ) -> anyhow::Result<Option<Result<CredentialRow, Invalid>>> {
         let Some(row) = self.repository_token(owner, &id.to_string()).await? else {
             return Ok(None);
         };
         let secret = self.vault.decrypt_string(&row.secret)?;
-        let inspected = self.inspect_repository_token(&row, &secret).await?;
+        let renamed = repositories.is_some();
+        let config = match with_repositories(&row, repositories) {
+            Ok(config) => config,
+            Err(why) => return Ok(Some(Err(why))),
+        };
+        let inspected = match row.kind.as_str() {
+            FORGEJO => self.inspect_forgejo(&config, &secret).await?,
+            _ => self.inspect_user_token(&secret).await?,
+        };
+        if renamed && let Err(why) = inspected {
+            return Ok(Some(Err(why)));
+        }
         // What the forge said is kept, its standing with it, only while the replica still holds the job.
         let mut tx = self.db.begin().await?;
         if let Some(lease) = lease
@@ -1782,7 +1796,7 @@ impl Credentials {
                 }
             }
             match self
-                .refresh_repository_token_under(&token.owner, token.id, Some(lease))
+                .refresh_repository_token_under(&token.owner, token.id, None, Some(lease))
                 .await
             {
                 Ok(Some(Ok(_)) | None) => {}
@@ -1848,7 +1862,7 @@ impl Credentials {
             tries.retain(|_, at| *at > now - REACH_FRESH_FOR);
             tries.insert(token.id, now);
         }
-        match self.refresh_repository_token(&token.owner, token.id).await {
+        match self.refresh_repository_token(&token.owner, token.id, None).await {
             Ok(Some(Ok(fresh))) => {
                 let repo = reaches(&fresh, wanted);
                 (fresh, repo)
@@ -1990,7 +2004,7 @@ mod tests {
         assert!(long.ends_with('…'));
     }
 
-    async fn credentials(db: PgPool) -> Credentials {
+    pub(super) async fn credentials(db: PgPool) -> Credentials {
         let key = base64::engine::general_purpose::STANDARD.encode([7u8; 32]);
         Credentials::new(db, Vault::from_base64(&key).unwrap())
             .await
@@ -2456,14 +2470,14 @@ mod tests {
 
         assert!(
             credentials
-                .refresh_repository_token("other", token.id)
+                .refresh_repository_token("other", token.id, None)
                 .await
                 .unwrap()
                 .is_none(),
             "not another owner's"
         );
         let refreshed = credentials
-            .refresh_repository_token("dev", token.id)
+            .refresh_repository_token("dev", token.id, None)
             .await
             .unwrap()
             .unwrap()
@@ -2482,7 +2496,7 @@ mod tests {
             .unwrap();
         assert!(
             credentials
-                .refresh_repository_token("dev", token.id)
+                .refresh_repository_token("dev", token.id, None)
                 .await
                 .unwrap()
                 .unwrap()

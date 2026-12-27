@@ -664,6 +664,136 @@ async fn an_agent_asks_to_act_as_the_owner_and_the_owner_picks_the_token(db: PgP
     assert!(again.0.contains("already acts as dev"), "{}", again.0);
 }
 
+/// A `forgejo` credential of dev's on git.example.com, stored as adding one would, without asking it.
+async fn forgejo_token(db: &PgPool, login: &str, account: &str, reaches: &str, push: bool) -> Uuid {
+    let id = Uuid::now_v7();
+    let writable: &[&str] = if push { &[reaches] } else { &[] };
+    sqlx::query(
+        "insert into credentials (id, owner, kind, name, config, secret, is_default) \
+         values ($1, 'dev', 'forgejo', $2, $3, '', false)",
+    )
+    .bind(id)
+    .bind(id.to_string())
+    .bind(json!({
+        "host": "git.example.com", "login": login, "account": account, "repositories": [reaches],
+        "writable": writable, "more_repositories": false, "listed": true,
+    }))
+    .execute(db)
+    .await
+    .unwrap();
+    id
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_forgejo_s_repository_is_asked_for_as_a_bot_and_only_by_name_as_the_owner(db: PgPool) {
+    use base64::Engine;
+    use sloppod_contracts::ProposalKind;
+    use std::sync::Arc;
+
+    const REPO: &str = "git.example.com/o/r";
+    let key = base64::engine::general_purpose::STANDARD.encode([7u8; 32]);
+    let vault = crate::vault::Vault::from_base64(&key).unwrap();
+    let credentials = Arc::new(
+        crate::credentials::Credentials::new(db.clone(), vault)
+            .await
+            .unwrap(),
+    );
+    let access = crate::proposals::RepoAccess::new(db.clone(), credentials.clone());
+    let act_as = crate::proposals::ActAsOwner::new(db.clone(), credentials.clone());
+    let id = session(&db, "dev").await;
+    let context = || async { db::get_session(&db, id).await.unwrap().unwrap().context() };
+    let ask = json!({"repo": REPO, "reason": "to fix it"});
+
+    // The owner's own token, and a bot's that only reads, aren't what `request_repository` grants.
+    let mine = forgejo_token(&db, "ada", "personal", REPO, true).await;
+    forgejo_token(&db, "reader", "bot", REPO, false).await;
+    let refused = access
+        .prepare(&context().await, ask.clone())
+        .await
+        .unwrap_err();
+    assert!(refused.0.contains("no bot of the user's"), "{}", refused.0);
+    assert!(refused.0.contains("request_owner_identity"));
+
+    let bot = forgejo_token(&db, "helper", "bot", REPO, true).await;
+    let payload = access.prepare(&context().await, ask.clone()).await.unwrap();
+    assert_eq!(payload["credential"], bot.to_string());
+    assert!(access.summary(&payload).contains("as the bot helper"));
+    // A payload naming the owner's token isn't carried out.
+    let mut swapped = payload.clone();
+    swapped["credential"] = json!(mine.to_string());
+    assert!(
+        access
+            .execute(&context().await, Uuid::now_v7(), &swapped)
+            .await
+            .is_err()
+    );
+    assert!(context().await.writable_repo_for(REPO).is_none());
+    let done = access
+        .execute(&context().await, Uuid::now_v7(), &payload)
+        .await
+        .unwrap();
+    let said = done["message"].as_str().unwrap();
+    assert!(
+        said.contains(
+            "`git clone https://git.example.com/o/r /workspace/repos/git.example.com/o/r`"
+        ),
+        "{said}"
+    );
+    assert!(
+        said.contains("helper, a bot's account") && !said.contains("their own"),
+        "{said}"
+    );
+    let granted = context().await;
+    assert_eq!(
+        granted.repo_credential(REPO),
+        Some(bot.to_string().as_str())
+    );
+    assert!(!granted.repo_as_person(REPO));
+    // Nothing on it goes to GitHub.
+    let refused = crate::proposals::github_for(&credentials, &granted, REPO).await;
+    assert!(
+        refused
+            .err()
+            .is_some_and(|e| e.0.contains("on a Forgejo yet"))
+    );
+
+    // Holding it as the bot, the session can still ask to act as the owner there, with a token of theirs alone.
+    let payload = act_as.prepare(&granted, ask.clone()).await.unwrap();
+    assert_eq!(payload["credential"], mine.to_string());
+    let detail = act_as.detail(&granted, &payload).await.unwrap();
+    assert_eq!(detail["tokens"].as_array().unwrap().len(), 1);
+    let bots = act_as
+        .edit(&payload, &json!({"credential": bot.to_string()}))
+        .unwrap();
+    assert!(
+        act_as
+            .execute(&granted, Uuid::now_v7(), &bots)
+            .await
+            .is_err()
+    );
+    let done = act_as
+        .execute(&granted, Uuid::now_v7(), &payload)
+        .await
+        .unwrap();
+    assert!(
+        done["message"]
+            .as_str()
+            .unwrap()
+            .contains("their own Forgejo token")
+    );
+    let granted = context().await;
+    assert!(granted.repo_as_person(REPO));
+    assert_eq!(granted.repo_acting_as(REPO), Some("ada"));
+    assert!(act_as.prepare(&granted, ask.clone()).await.is_err());
+
+    // A sub-session asks for neither.
+    let child = session(&db, "dev").await;
+    db::set_parent(&db, child, id).await.unwrap();
+    let child = db::get_session(&db, child).await.unwrap().unwrap();
+    assert!(access.prepare(&child.context(), ask.clone()).await.is_err());
+    assert!(act_as.prepare(&child.context(), ask).await.is_err());
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_proposal_carries_over_the_review_its_sub_session_s_report_passed(db: PgPool) {
     use sloppod_contracts::ReviewSubject;

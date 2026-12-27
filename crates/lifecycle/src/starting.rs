@@ -139,7 +139,7 @@ pub async fn suggest(
     // A failed listing still suggests the rest, the repositories the user's bots reach too, and says why there's no
     // repository the App reaches, so the user can choose one a token reaches, or none, rather than have the App's
     // absence taken for an App that reaches nothing.
-    Ok(match accessible_repos(state, owner).await {
+    let mut set = match accessible_repos(state, owner).await {
         Ok(repos) => matched(prompt, item, &repos, &offered),
         Err(e) => match e.downcast::<ApiError>() {
             Ok(failed) if failed.kind == sloppod_base::api_error::ErrorKind::Upstream => {
@@ -151,7 +151,15 @@ pub async fn suggest(
             Ok(other) => return Err(other.into()),
             Err(e) => return Err(e),
         },
-    })
+    };
+    // The bot it would be acted on as, so whoever starts the session sees it.
+    if set.get("credential").is_none()
+        && let Some(repo) = set["repo"].as_str().filter(|repo| is_hosted(repo))
+        && let Some((bot, _)) = state.credentials.bot_pushing(owner, repo).await?
+    {
+        set["credential"] = json!(bot.id.to_string());
+    }
+    Ok(set)
 }
 
 /// What a session started for a work item is suggested from beyond its draft: the item's text ([`with_item`]), and the
