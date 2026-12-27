@@ -591,6 +591,11 @@ pub trait RequestPolicy: Send + Sync {
     fn manifest(&self) -> Manifest;
     /// Hosts this policy decides for. Traffic to them is redirected to the listener.
     fn hosts(&self) -> Vec<String>;
+    /// The hosts it decides for in one session, lowercase: [`RequestPolicy::hosts`] unless the session's own grants
+    /// name them (ADR 40). They have to come from the session alone, since its egress and the authorizer each ask.
+    fn session_hosts(&self, _session: &SessionContext) -> Vec<String> {
+        self.hosts()
+    }
     async fn decide(&self, session: &SessionContext, request: &HttpRequest) -> Result<Decision>;
 }
 

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use sloppod_contracts::capability;
+use sloppod_contracts::forge::RepoName;
 use sloppod_contracts::{EgressSpec, Grant, PlacementSpec};
 
 use crate::memini::MeminiAdmin;
@@ -309,8 +310,8 @@ pub fn egress_spec(
 }
 
 /// The hosts a session reaches directly, as they are now (ADR 11): the built-in package hosts with `packages`,
-/// the hosts its owner lets all their sessions reach, and its own `host` grants'. What its pod's egress allows, and
-/// what its checks reach as the pod would.
+/// the hosts its owner lets all their sessions reach, and its own `host` grants'; none that a request policy decides
+/// for in this session (ADR 40). What its pod's egress allows, and what its checks reach as the pod would.
 pub async fn direct_hosts(
     state: &AppState,
     session: &sloppod_contracts::SessionContext,
@@ -320,11 +321,13 @@ pub async fn direct_hosts(
         .into_iter()
         .map(|h| h.host)
         .collect();
+    let mut reserved = reserved_hosts(state);
+    reserved.extend(state.policies.hosts_for(session));
     Ok(crate::grants::direct_hosts(
         session,
         &sloppod_observe::config::PACKAGE_HOSTS,
         &owner,
-        &reserved_hosts(state),
+        &reserved,
     ))
 }
 
@@ -452,6 +455,14 @@ pub async fn follow_grants(state: &AppState, id: Uuid) {
         Err(e) => {
             tracing::warn!(session = %id, error = %e, "telling the session's owner its grants changed; its link reconnecting catches up")
         }
+    }
+}
+
+/// After a session was given `repo`: one on a forge of its own brings that host with it (ADR 40), so its egress follows,
+/// and the rest that follows a session's grants. GitHub's hosts come with `github`, whatever the repositories.
+pub async fn repo_granted(state: &AppState, id: Uuid, repo: &str) {
+    if RepoName::parse(repo).is_some_and(|name| name.host.is_some()) {
+        follow_grants(state, id).await;
     }
 }
 
