@@ -3322,6 +3322,16 @@ async function deleteGitHubTokens(page: Page) {
   }
 }
 
+/** Connects a Forgejo for one test, as a bot of the user's or as them. */
+async function addForgejo(page: Page, account: 'bot' | 'personal', name: string, secret = 'forgejo-token') {
+  const added = await page.request.post('/api/v1/credentials', {
+    data: { kind: 'forgejo', name, secret, config: { url: 'https://git.example.com', account } },
+  });
+  expect(added.status()).toBe(201);
+  const { id } = (await added.json()) as { id: string };
+  return { id, remove: () => page.request.delete(`/api/v1/credentials/${id}`) };
+}
+
 async function openNewSession(page: Page) {
   await page.goto('/');
   await page.getByRole('link', { name: 'New session' }).click();
@@ -3404,6 +3414,43 @@ test("a session starts acting as one of the user's GitHub tokens on its reposito
     await expect(page.getByTestId('grants').getByTestId('grant-github')).toBeVisible();
   } finally {
     await deleteGitHubTokens(page);
+  }
+});
+
+test("a repository a bot of the user's reaches on a Forgejo is suggested as the bot, and one of theirs never is (ADR 40)", async ({ page }) => {
+  const mine = await addForgejo(page, 'personal', 'me');
+  try {
+    await openNewSession(page);
+    const card = page.getByTestId('starting-card');
+    const box = page.getByRole('textbox', { name: 'Prompt' });
+    const row = card.getByTestId('starting-repo');
+    await box.fill('Fix the build in git.example.com/forge/tools');
+    await expect(card.getByTestId('starting-source')).toBeEmpty();
+    await expect(row).toHaveCount(0);
+
+    const bot = await addForgejo(page, 'bot', 'robots');
+    try {
+      await page.reload();
+      await box.fill('Fix the build in git.example.com/forge/tools, please');
+      await expect(row.getByRole('combobox', { name: 'Act as' })).toContainText('sloppod-bot @ git.example.com (robots, bot)');
+      await expect(row.getByRole('combobox', { name: 'Repository' })).toHaveValue('git.example.com/forge/tools');
+      await expect(card.getByText('What the session pushes there is attributed to that bot.')).toBeVisible();
+
+      // Saved as a preset, it says who acts there.
+      await page.getByTestId('save-preset').click();
+      await expect(page.getByTestId('preset-grants')).toContainText('git.example.com/forge/tools, as sloppod-bot @ git.example.com (robots, bot)');
+      await page.keyboard.press('Escape');
+
+      await box.press('Enter');
+      await expect(page).toHaveURL(/\/sessions\/[0-9a-f-]+$/);
+      await expect(page.getByTestId('session-subtitle')).toHaveText('git.example.com/forge/tools');
+      await (await sessionDetails(page)).getByRole('button', { name: 'Manage grants' }).click();
+      await expect(page.getByTestId('grants').getByTestId('grant-repo')).toContainText("as sloppod-bot (the user's bot on git.example.com)");
+    } finally {
+      await bot.remove();
+    }
+  } finally {
+    await mine.remove();
   }
 });
 
@@ -3867,6 +3914,75 @@ test('a token that reaches more repositories than it lists can add one that is n
   await expect(picker.getByText("doesn't reach not a repository")).toBeVisible();
 
   await deleteGitHubTokens(page);
+});
+
+test('adds a repository on a Forgejo, one that is not listed only by its whole name (ADR 40)', async ({ page }) => {
+  const mine = await addForgejo(page, 'personal', 'me', 'forgejo-many');
+  const bot = await addForgejo(page, 'bot', 'robots');
+  try {
+    const id = await createSession(page, 'Just chat for now');
+    const picker = page.getByTestId('add-repo');
+    const actAs = async (option: string) => {
+      await picker.getByRole('combobox', { name: 'Act as' }).click();
+      await page.getByRole('option', { name: option }).click();
+    };
+    await (await sessionDetails(page)).getByRole('button', { name: 'Add repository…' }).click();
+    await actAs('sloppod-bot @ git.example.com (robots, bot)');
+    await expect(picker.getByText('attributed to that bot')).toBeVisible();
+    await expect(picker.getByTestId('unlisted-repo')).toHaveCount(0);
+    await picker.getByRole('combobox', { name: 'Repository' }).click();
+    await expect(page.getByTestId('repo-options').getByRole('option')).toHaveText([
+      'git.example.com/forge/tools',
+      'git.example.com/forge/docs (read-only)',
+    ]);
+    await page.keyboard.press('Escape');
+
+    await actAs('bo0tzz @ git.example.com (me, personal)');
+    await expect(picker.getByText('attributed to that person')).toBeVisible();
+    await expect(picker.getByText('git.example.com decides whether it reaches this one.')).toBeVisible();
+    const other = picker.getByTestId('unlisted-repo');
+    await expect(other).toHaveAttribute('placeholder', 'git.example.com/owner/name');
+    await other.fill('someone/else');
+    await other.press('Enter');
+    await expect(picker.getByText("doesn't reach someone/else")).toBeVisible();
+    await other.fill('git.example.com/someone/else');
+    await other.press('Enter');
+
+    // Its board is at its whole name, and links lead to its Forgejo.
+    const subtitle = page.getByTestId('session-subtitle');
+    await expect(subtitle).toHaveText('git.example.com/someone/else');
+    await expect((await sessionDetails(page)).getByTestId('info-repo').getByRole('link').nth(1)).toHaveAttribute(
+      'href',
+      `https://git.example.com/someone/else/src/branch/sloppod/${id.slice(0, 8)}`,
+    );
+    await page.request.post(`/_mock/board?session=${id}`, {
+      data: { branches: [{ branch: 'sloppod/x', files: ['a.ts'] }], pull_requests: [{ number: 7, branch: 'sloppod/x' }] },
+    });
+    await page.goto(`/sessions/${id}`);
+    await subtitle.getByText('git.example.com/someone/else').click();
+    await expect(page).toHaveURL(/\/repos\/git\.example\.com\/someone\/else$/);
+    await expect(page.getByTestId('board-session').getByRole('link', { name: '#7' })).toHaveAttribute(
+      'href',
+      'https://git.example.com/someone/else/pulls/7',
+    );
+  } finally {
+    await mine.remove();
+    await bot.remove();
+  }
+});
+
+test('a request to act as the user on a Forgejo says so', async ({ page }) => {
+  const mine = await addForgejo(page, 'personal', 'me');
+  try {
+    await createSession(page, 'Act as me on git.example.com/forge/tools');
+    const card = page.getByTestId('proposal-card');
+    await expect(card.getByTestId('proposal-card-title')).toHaveText('Act as bo0tzz on git.example.com/forge/tools');
+    await expect(card).toContainText("with your own Forgejo token: git, Forgejo's API");
+    await card.getByRole('button', { name: 'Act as you', exact: true }).click();
+    await expect(page.getByTestId('session-subtitle')).toHaveText('git.example.com/forge/tools');
+  } finally {
+    await mine.remove();
+  }
 });
 
 test('shows a proposal of an unknown kind generically', async ({ page }) => {
@@ -7495,6 +7611,76 @@ test("a GitHub account's repositories can be read again from Settings, keeping t
     await expect(row).toHaveCount(1);
   } finally {
     await deleteGitHubTokens(page);
+  }
+});
+
+test('a Forgejo account is added as a bot or as the user, and one limited to repositories says what it needs (ADR 40)', async ({ page }) => {
+  await page.goto('/settings');
+  const section = page.getByTestId('credentials-forgejo');
+  const row = (name: string) => section.getByTestId('credential').filter({ hasText: name });
+  const save = section.getByRole('button', { name: 'Save' });
+  await expect(section).toContainText('No Forgejo account yet');
+
+  await section.getByRole('button', { name: 'Add Forgejo account' }).click();
+  await section.getByLabel('Name', { exact: true }).fill('Robots');
+  const link = section.getByTestId('secret-link').getByRole('link');
+  await section.getByLabel('Address', { exact: true }).fill('git.exam');
+  await expect(link).toHaveCount(0);
+  await section.getByLabel('Address', { exact: true }).fill('https://git.example.com');
+  await expect(link).toHaveAttribute('href', 'https://git.example.com/user/settings/applications');
+  await section.getByLabel('Access token', { exact: true }).fill('forgejo-limited');
+  // Whose account it is has no default: nothing is saved until the user says.
+  await expect(save).toBeDisabled();
+  await section.getByRole('radio', { name: /^A bot's/ }).check();
+  await save.click();
+  await expect(section.getByText("doesn't let this token say whose it is (403)")).toBeVisible();
+
+  const details = section.getByTestId('credential-details');
+  await details.getByLabel('Username').fill('robot');
+  await details.getByLabel('Repositories').fill('forge/tools\ngit.example.com/forge/docs');
+  const adding = page.waitForRequest((request) => request.method() === 'POST' && request.url().endsWith('/credentials'));
+  await save.click();
+  expect((await adding).postDataJSON()).toEqual({
+    kind: 'forgejo',
+    name: 'Robots',
+    secret: 'forgejo-limited',
+    config: { url: 'https://git.example.com', account: 'bot', login: 'robot', repositories: ['forge/tools', 'git.example.com/forge/docs'] },
+  });
+  await expect(row('Robots').getByTestId('token-account')).toHaveText("A bot's account: robot on git.example.com");
+  await expect(row('Robots').getByTestId('token-repositories')).toHaveText('Reaches 2 repositories, can push to 1');
+  await expect(row('Robots').getByTestId('token-repositories')).toHaveAttribute(
+    'title',
+    'git.example.com/forge/tools\ngit.example.com/forge/docs (read-only)',
+  );
+  await expect(row('Robots').getByTestId('token-checked')).toHaveText('Checked just now');
+
+  // Any other token says both itself, and only what was filled in is sent.
+  await section.getByRole('button', { name: 'Add Forgejo account' }).click();
+  await section.getByLabel('Name', { exact: true }).fill('Me');
+  await section.getByLabel('Address', { exact: true }).fill('https://git.example.com');
+  await section.getByRole('radio', { name: /^My own/ }).check();
+  await section.getByLabel('Access token', { exact: true }).fill('forgejo-widened');
+  const second = page.waitForRequest((request) => request.method() === 'POST' && request.url().endsWith('/credentials'));
+  await save.click();
+  expect((await second).postDataJSON().config).toEqual({ url: 'https://git.example.com', account: 'personal' });
+  await expect(row('Me').getByTestId('token-account')).toHaveText('Your own account: bo0tzz on git.example.com');
+  await row('Me').getByRole('button', { name: 'Refresh repositories' }).click();
+  await expect(row('Me').getByTestId('token-repositories')).toHaveText('Reaches 3 repositories, can push to 2');
+
+  // A new token takes its place, unless the Forgejo refuses it.
+  await row('Me').getByRole('button', { name: 'Replace access token' }).click();
+  const replacing = row('Me').getByTestId('replace-secret-form');
+  await replacing.getByLabel('New access token').fill('forgejo-refused');
+  await replacing.getByRole('button', { name: 'Save' }).click();
+  await expect(replacing.getByText('git.example.com refused the token')).toBeVisible();
+  await replacing.getByLabel('New access token').fill('forgejo-new');
+  await replacing.getByRole('button', { name: 'Save' }).click();
+  await expect(row('Me').getByTestId('token-repositories')).toHaveText('Reaches 2 repositories, can push to 1');
+
+  for (const name of ['Robots', 'Me']) {
+    await row(name).getByRole('button', { name: `Delete ${name}` }).click();
+    await page.getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect(row(name)).toHaveCount(0);
   }
 });
 
