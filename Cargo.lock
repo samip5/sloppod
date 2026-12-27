@@ -4147,6 +4147,7 @@ dependencies = [
  "sloppod-base",
  "sloppod-contracts",
  "sloppod-db",
+ "sloppod-forgejo",
  "sloppod-github",
  "sloppod-protocol",
  "sqlx",
@@ -4314,6 +4315,25 @@ dependencies = [
  "sloppod-contracts",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "sloppod-forgejo"
+version = "0.1.1"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "axum",
+ "chrono",
+ "futures",
+ "percent-encoding",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sloppod-contracts",
+ "sloppod-protocol",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

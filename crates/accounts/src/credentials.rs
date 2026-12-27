@@ -10,6 +10,7 @@ use sloppod_base::memini::MeminiAdmin;
 use sloppod_base::vault::Vault;
 use sloppod_contracts::forge::{Forge, RepoName};
 use sloppod_contracts::{Grant, SessionContext, SessionRole};
+use sloppod_forgejo::Forgejo;
 use sloppod_github::GitHubApp;
 use sloppod_protocol::api::{Credential, NewCredential, Rejected};
 use sqlx::{FromRow, PgPool};
@@ -17,7 +18,7 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 
 pub use sloppod_base::credential_kinds::{
-    CHATGPT, CLAUDE, ENDPOINT, GITHUB_APP, GITHUB_USER, MEMINI, OAUTH, TOKEN,
+    CHATGPT, CLAUDE, ENDPOINT, FORGEJO, GITHUB_APP, GITHUB_USER, MEMINI, OAUTH, TOKEN,
 };
 
 mod oauth;
@@ -351,6 +352,8 @@ pub struct Credentials {
     /// Clients built from GitHub Apps' keys and GitHub tokens, each with the sealed secret it was built from: a secret
     /// given in place on another replica (`replace_secret`) makes this one build it again.
     github: Mutex<HashMap<Uuid, Built>>,
+    /// The Forgejo clients, by credential, as [`Built`] is.
+    forgejo: Mutex<HashMap<Uuid, (Vec<u8>, Arc<Forgejo>)>>,
     /// When this replica last started reading each `github-user` token's reach again for a miss, whether or not it
     /// succeeded: a refused token or GitHub being down records no `checked_at`, and concurrent misses would each read it.
     reach_tries: std::sync::Mutex<HashMap<Uuid, DateTime<Utc>>>,
@@ -514,6 +517,7 @@ impl Credentials {
             db,
             vault,
             github: Mutex::default(),
+            forgejo: Mutex::default(),
             reach_tries: Default::default(),
             github_api: sloppod_github::API.to_owned(),
             chatgpt_token_url: CHATGPT_TOKEN_URL.to_owned(),
@@ -1441,18 +1445,61 @@ impl Credentials {
         self.github_user_client(&row).await
     }
 
-    /// The forge `repo` is on, acting as [`Credentials::github_as`] says (ADR 40). GitHub is the only one so far: a
-    /// repository on another is an error, never looked for on GitHub.
+    /// The forge `repo` is on (ADR 40): GitHub acting as [`Credentials::github_as`] says, or a Forgejo as
+    /// [`Credentials::forgejo_for`] does. A repository on another host is never looked for on GitHub.
     pub async fn forge_for(
         &self,
         owner: &str,
         repo: &str,
         credential: Option<&str>,
     ) -> anyhow::Result<Arc<dyn Forge>> {
-        if let Some(host) = RepoName::parse(repo).and_then(|repo| repo.host) {
-            anyhow::bail!("{repo} is on {host}, which sloppod isn't connected to");
+        if RepoName::parse(repo).is_some_and(|repo| repo.host.is_some()) {
+            return Ok(self.forgejo_for(owner, repo, credential).await?);
         }
         Ok(self.github_as(owner, credential).await?)
+    }
+
+    /// The Forgejo `repo` is on, acting with the owner's token its grant names (ADR 40). A token is only ever used on
+    /// the host it was added for: one for another host is an error.
+    pub async fn forgejo_for(
+        &self,
+        owner: &str,
+        repo: &str,
+        credential: Option<&str>,
+    ) -> anyhow::Result<Arc<Forgejo>> {
+        let host = RepoName::parse(repo)
+            .and_then(|repo| repo.host)
+            .with_context(|| format!("{repo} isn't on a Forgejo"))?;
+        let credential = credential
+            .with_context(|| format!("this session has no token to act on {repo} with"))?;
+        let row = self
+            .owned(owner, FORGEJO, credential)
+            .await?
+            .with_context(|| {
+                format!("the token {credential} this session acts on {repo} with is gone")
+            })?;
+        let of = row.config("host").unwrap_or_default();
+        if !of.eq_ignore_ascii_case(host) {
+            anyhow::bail!("the token {} is for {of}, not {host}", row.name);
+        }
+        self.forgejo_client(&row).await
+    }
+
+    /// The client acting with a `forgejo` token row as read.
+    pub async fn forgejo_client(&self, row: &CredentialRow) -> anyhow::Result<Arc<Forgejo>> {
+        let mut cache = self.forgejo.lock().await;
+        if let Some((built_from, client)) = cache.get(&row.id)
+            && *built_from == row.secret
+        {
+            return Ok(client.clone());
+        }
+        let client = Arc::new(Forgejo::new(
+            row.config("host").context("a Forgejo without its host")?,
+            self.vault.decrypt_string(&row.secret)?,
+            row.config("login").unwrap_or_default().to_owned(),
+        )?);
+        cache.insert(row.id, (row.secret.clone(), client.clone()));
+        Ok(client)
     }
 
     /// The client acting with a `github-user` token row as read: what a check of the row's config, such as its reach,

@@ -44,6 +44,10 @@ impl Forge for Fake {
         unreachable!("the board reads which files changed, not how")
     }
 
+    async fn descends_from(&self, _: &str, _: &str, _: &str) -> Result<Option<bool>> {
+        unreachable!("the push guard asks this, not the board")
+    }
+
     async fn default_branch(&self, _: &str) -> Result<String> {
         let mut failing = self.default_failing.lock().unwrap();
         if *failing > 0 {
