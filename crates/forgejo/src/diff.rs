@@ -9,7 +9,6 @@ use std::fmt::Write;
 use anyhow::{Context, bail};
 use base64::Engine;
 use futures::{StreamExt, TryStreamExt};
-use serde_json::Value;
 
 use crate::Forgejo;
 use crate::history::is_sha;
@@ -108,8 +107,12 @@ impl Forgejo {
                 // Names that aren't UTF-8 can come out the same.
                 if name.contains('/')
                     || !is_sha(&read.sha)
-                    || entries.insert(name.clone(), read).is_some() {
-                    bail!("{} gave a directory sloppod can't read: {name:?}", self.host);
+                    || entries.insert(name.clone(), read).is_some()
+                {
+                    bail!(
+                        "{} gave a directory sloppod can't read: {name:?}",
+                        self.host
+                    );
                 }
             }
             if entries.len() as u64 >= total {
@@ -165,7 +168,8 @@ impl Forgejo {
                     }
                     let path = format!("{within}{name}");
                     let is_directory = |e: &&Entry| e.kind() == Kind::Directory;
-                    let directory = |e: Option<&Entry>| e.filter(is_directory).map(|e| e.sha.clone());
+                    let directory =
+                        |e: Option<&Entry>| e.filter(is_directory).map(|e| e.sha.clone());
                     let file = |e: Option<&Entry>| e.filter(|e| !is_directory(e)).cloned();
                     let (old_directory, new_directory) = (directory(old), directory(new));
                     if old_directory.is_some() || new_directory.is_some() {
@@ -212,7 +216,8 @@ impl Forgejo {
             let left_out = match &section {
                 Section::Renamed { .. } => None,
                 Section::Changed(change) => {
-                    let sizes = [&change.old, &change.new].map(|e| e.as_ref().map_or(0, |e| e.size));
+                    let sizes =
+                        [&change.old, &change.new].map(|e| e.as_ref().map_or(0, |e| e.size));
                     if sizes.iter().any(|size| *size > MAX_FILE) {
                         Some("the file is too big to show")
                     } else if files == MAX_READ || bytes + sizes[0] + sizes[1] > MAX_CONTENT {
@@ -227,35 +232,37 @@ impl Forgejo {
             planned.push((section, left_out));
         }
         let read: Vec<(Section, Shown)> = futures::stream::iter(planned)
-            .map(|(section, left_out)| async move {
-                let shown = match (&section, left_out) {
-                    (Section::Renamed { .. }, _) => Shown::Content(Vec::new(), Vec::new()),
-                    (_, Some(why)) => Shown::LeftOut(why),
-                    (Section::Changed(change), None) => {
-                        let side = |entry: Option<Entry>| async move {
-                            match entry {
-                                Some(entry) => self.content(repo, &entry).await,
-                                None => Ok(Some(Vec::new())),
-                            }
-                        };
-                        // Only its mode changed.
-                        let same = change.old.as_ref().map(|e| &e.sha)
-                            == change.new.as_ref().map(|e| &e.sha);
-                        if same {
-                            Shown::Content(Vec::new(), Vec::new())
-                        } else {
-                            match tokio::try_join!(
-                                side(change.old.clone()),
-                                side(change.new.clone())
-                            )? {
-                                (Some(old), Some(new)) => Shown::Content(old, new),
-                                _ => Shown::LeftOut("the file is too big to show"),
+            .map(
+                |(section, left_out): (Section, Option<&'static str>)| async move {
+                    let shown = match (&section, left_out) {
+                        (Section::Renamed { .. }, _) => Shown::Content(Vec::new(), Vec::new()),
+                        (_, Some(why)) => Shown::LeftOut(why),
+                        (Section::Changed(change), None) => {
+                            let side = |entry: Option<Entry>| async move {
+                                match entry {
+                                    Some(entry) => self.content(repo, &entry).await,
+                                    None => Ok(Some(Vec::new())),
+                                }
+                            };
+                            // Only its mode changed.
+                            let same = change.old.as_ref().map(|e| &e.sha)
+                                == change.new.as_ref().map(|e| &e.sha);
+                            if same {
+                                Shown::Content(Vec::new(), Vec::new())
+                            } else {
+                                match tokio::try_join!(
+                                    side(change.old.clone()),
+                                    side(change.new.clone())
+                                )? {
+                                    (Some(old), Some(new)) => Shown::Content(old, new),
+                                    _ => Shown::LeftOut("the file is too big to show"),
+                                }
                             }
                         }
-                    }
-                };
-                anyhow::Ok((section, shown))
-            })
+                    };
+                    anyhow::Ok((section, shown))
+                },
+            )
             .buffered(AT_ONCE)
             .try_collect()
             .await?;
@@ -324,7 +331,10 @@ impl Forgejo {
         // has both new files and ones gone, each may be.
         let adds = |side: &[FileChange]| side.iter().any(|c| c.old.is_none());
         let removes = |side: &[FileChange]| side.iter().any(|c| c.new.is_none());
-        let moves = (adds(&ours) && removes(&ours), adds(&theirs) && removes(&theirs));
+        let moves = (
+            adds(&ours) && removes(&ours),
+            adds(&theirs) && removes(&theirs),
+        );
         let theirs: BTreeMap<&str, &FileChange> =
             theirs.iter().map(|c| (c.path.as_str(), c)).collect();
         let mut conflicts = Vec::new();
@@ -529,26 +539,28 @@ impl Section {
     }
 }
 
-/// The hunks from one content to another.
+/// The hunks from one content to another. An empty line of context keeps its space, as git has it, which the ones
+/// `diffy` writes don't: `rebases::fingerprint` tells context by it.
 fn hunks(before: &[u8], after: &[u8]) -> String {
-    let patch = diffy::DiffOptions::new()
-        .set_original_filename("a")
-        .set_modified_filename("b")
-        .create_patch_bytes(before, after);
-    if patch.hunks().is_empty() {
-        return String::new();
+    let patch = diffy::create_patch_bytes(before, after);
+    let mut text = String::new();
+    for hunk in patch.hunks() {
+        writeln!(text, "@@ -{} +{} @@", hunk.old_range(), hunk.new_range())
+            .expect("writing to memory");
+        for line in hunk.lines() {
+            let (mark, line) = match line {
+                diffy::Line::Context(line) => (' ', line),
+                diffy::Line::Delete(line) => ('-', line),
+                diffy::Line::Insert(line) => ('+', line),
+            };
+            text.push(mark);
+            text.push_str(&String::from_utf8_lossy(line));
+            if !line.ends_with(b"\n") {
+                text.push_str("\n\\ No newline at end of file\n");
+            }
+        }
     }
-    let mut text = Vec::new();
-    // An empty line of context keeps its space, as git has it: `rebases::fingerprint` tells context by that.
-    diffy::PatchFormatter::new()
-        .suppress_blank_empty(false)
-        .write_patch_into(&patch, &mut text)
-        .expect("writing to memory");
-    let text = String::from_utf8_lossy(&text).into_owned();
-    match text.find("@@ ") {
-        Some(at) => text[at..].to_owned(),
-        None => text,
-    }
+    text
 }
 
 /// A path as git writes it in a diff: in quotes, its bytes escaped, when it has unusual characters.

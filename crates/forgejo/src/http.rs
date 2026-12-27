@@ -206,11 +206,7 @@ impl Forgejo {
         })
     }
 
-    pub(crate) async fn get(
-        &self,
-        path: &str,
-        query: &[(&str, &str)],
-    ) -> anyhow::Result<Answer> {
+    pub(crate) async fn get(&self, path: &str, query: &[(&str, &str)]) -> anyhow::Result<Answer> {
         let ask = Ask {
             query,
             ..Ask::default()
@@ -253,8 +249,9 @@ impl Forgejo {
             let mut query = query.to_vec();
             query.extend([("page", page.as_str()), ("limit", limit.as_str())]);
             let answer = self.get(path, &query).await?.ok()?;
-            let items = items(answer.json()?)
-                .with_context(|| format!("{} answered with something that isn't a list", self.host))?;
+            let items = items(answer.json()?).with_context(|| {
+                format!("{} answered with something that isn't a list", self.host)
+            })?;
             anyhow::Ok((answer.total, items))
         };
         let (total, mut all) = page(1).await?;

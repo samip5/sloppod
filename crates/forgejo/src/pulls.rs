@@ -133,7 +133,10 @@ impl Forgejo {
         for pull in &list {
             // One it fails to read is null in the list, and may be from this branch.
             let pull = self.read_pull(repo, pull)?;
-            let from_here = pull.head_repo.as_deref().is_some_and(|r| same_repo(r, repo));
+            let from_here = pull
+                .head_repo
+                .as_deref()
+                .is_some_and(|r| same_repo(r, repo));
             if pull.state == PullState::Open && from_here && pull.head == branch {
                 pulls.insert(pull.number, pull);
             }
@@ -268,11 +271,7 @@ impl Forgejo {
 
     /// Opens a pull request between two branches of `repo`. A draft gets the usual prefix on its title; on a Forgejo
     /// set up with others it isn't one, which the `Pull` given back says.
-    pub async fn create_pull(
-        &self,
-        repo: &str,
-        pull: &NewPull,
-    ) -> sloppod_contracts::Result<Pull> {
+    pub async fn create_pull(&self, repo: &str, pull: &NewPull) -> sloppod_contracts::Result<Pull> {
         self.open_new(repo, pull).await.map_err(crate::err)
     }
 

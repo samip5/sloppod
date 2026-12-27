@@ -69,7 +69,12 @@ impl Forgejo {
         // A tag can be called what a branch is, and only the ref in the event tells which it is.
         let branch = match payload["ref"].as_str() {
             Some(name) => name.strip_prefix("refs/heads/")?,
-            None if ["event", "trigger_event"].iter().any(|e| run[e] == "release") => return None,
+            None if ["event", "trigger_event"]
+                .iter()
+                .any(|e| run[e] == "release") =>
+            {
+                return None;
+            }
             // What's left without a ref runs on the default branch or a pull request's base.
             None => prettyref,
         };

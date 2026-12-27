@@ -196,7 +196,12 @@ impl Forgejo {
 
     /// Its version, asked without the token first: what isn't a Forgejo doesn't get to see it.
     async fn version(&self) -> Found<String> {
-        let no = |what: &str| Ok(Err(format!("{} doesn't answer as a Forgejo: {what}", self.host)));
+        let no = |what: &str| {
+            Ok(Err(format!(
+                "{} doesn't answer as a Forgejo: {what}",
+                self.host
+            )))
+        };
         let ask = Ask {
             anonymous: true,
             ..Ask::default()

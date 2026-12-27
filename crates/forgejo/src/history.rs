@@ -134,7 +134,10 @@ impl Forgejo {
         let listed = plain(answer.json()?)
             .with_context(|| format!("{} answered with something unexpected", self.host))?;
         if (beyond == 0) != listed.is_empty() {
-            bail!("{} contradicts itself about {ancestor}'s history", self.host);
+            bail!(
+                "{} contradicts itself about {ancestor}'s history",
+                self.host
+            );
         }
         Ok(Some(beyond == 0))
     }
