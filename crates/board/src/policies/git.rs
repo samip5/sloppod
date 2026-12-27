@@ -388,3 +388,34 @@ pub(super) fn pushed_refs(body: &[u8]) -> Option<Push> {
         push.new.push(new.to_owned());
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_client_s_capabilities_are_those_of_every_line_that_has_some() {
+        let zero = "0".repeat(40);
+        let new = "a".repeat(40);
+        let push = |lines: &[&str]| {
+            let mut body = String::new();
+            for (n, capabilities) in lines.iter().enumerate() {
+                body.push_str(&pkt(&format!(
+                    "{zero} {new} refs/heads/b{n}{capabilities}\n"
+                )));
+            }
+            body.push_str("0000");
+            pushed_refs(body.as_bytes()).unwrap()
+        };
+        let both = push(&["\0report-status push-options", "\0side-band-64k"]);
+        assert_eq!(
+            both.capabilities,
+            ["report-status", "push-options", "side-band-64k"]
+        );
+        assert!(both.has_options());
+        assert!(push(&["\0push-options\0x"]).has_options());
+        assert!(push(&["\0push-options=x"]).has_options());
+        assert!(!push(&["\0report-status agent=push-options", ""]).has_options());
+        assert!(!push(&[""]).has_options());
+    }
+}

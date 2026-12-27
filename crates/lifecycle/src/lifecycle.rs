@@ -321,14 +321,25 @@ pub async fn direct_hosts(
         .into_iter()
         .map(|h| h.host)
         .collect();
-    let mut reserved = reserved_hosts(state);
-    reserved.extend(state.policies.hosts_for(session));
+    let reserved = reserved_in(&state.policies, session, &state.config.cluster_domain);
     Ok(crate::grants::direct_hosts(
         session,
         &sloppod_observe::config::PACKAGE_HOSTS,
         &owner,
         &reserved,
     ))
+}
+
+/// What this session reaches no host of directly: what none does ([`reserved_hosts`]), and the hosts a request policy
+/// finds in its grants (ADR 40).
+fn reserved_in(
+    policies: &crate::policies::Policies,
+    session: &sloppod_contracts::SessionContext,
+    cluster_domain: &str,
+) -> Vec<String> {
+    let mut reserved = crate::grants::reserved_hosts(policies.hosts(), cluster_domain);
+    reserved.extend(policies.hosts_for(session));
+    reserved
 }
 
 /// What no host reaches directly ([`crate::grants::reserved_hosts`]): the request policies' hosts and the cluster's names.
@@ -2882,6 +2893,81 @@ mod tests {
         ) -> sloppod_contracts::Result<sloppod_contracts::Decision> {
             Ok(sloppod_contracts::Decision::allow())
         }
+    }
+
+    /// A request policy whose hosts are the ones its session's grants name, as a Forgejo's is.
+    struct HostsOfGrants;
+
+    #[async_trait::async_trait]
+    impl sloppod_contracts::RequestPolicy for HostsOfGrants {
+        fn manifest(&self) -> sloppod_contracts::Manifest {
+            sloppod_contracts::Manifest::builtin("hosts-of-grants")
+        }
+
+        fn hosts(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        fn session_hosts(&self, session: &sloppod_contracts::SessionContext) -> Vec<String> {
+            session
+                .repos()
+                .filter_map(|repo| sloppod_contracts::forge::RepoName::parse(repo)?.host)
+                .map(str::to_owned)
+                .collect()
+        }
+
+        async fn decide(
+            &self,
+            _: &sloppod_contracts::SessionContext,
+            _: &sloppod_contracts::HttpRequest,
+        ) -> sloppod_contracts::Result<sloppod_contracts::Decision> {
+            Ok(sloppod_contracts::Decision::allow())
+        }
+    }
+
+    #[test]
+    fn a_host_of_the_session_s_own_policy_is_intercepted_and_never_direct() {
+        use sloppod_contracts::{Grant, capability};
+        use std::sync::Arc;
+
+        let mut policies = crate::policies::Policies::default();
+        policies.register_by_grants(Arc::new(HostsOfGrants));
+        let owner = ["git.example.com".to_owned(), "other.example.com".to_owned()];
+        let host = Grant::new(
+            capability::HOST,
+            serde_json::json!({"host": "git.example.com"}),
+        );
+        let repo = Grant::new(
+            capability::REPO,
+            serde_json::json!({"repo": "git.example.com/o/r", "access": "ro"}),
+        );
+        let spec = |grants: &[Grant]| {
+            let mut session = crate::db::SessionRow::for_test(uuid::Uuid::new_v4(), "dev");
+            session.set_grants(grants);
+            let context = session.context();
+            let spec = super::egress_spec(
+                &session,
+                policies.hosts_for(&context),
+                crate::grants::direct_hosts(
+                    &context,
+                    &[],
+                    &owner,
+                    &super::reserved_in(&policies, &context, "cluster.local"),
+                ),
+                vec!["git.example.com".to_owned()],
+            );
+            (spec.intercepted_hosts, spec.direct_hosts, spec.linked_hosts)
+        };
+        let named = |hosts: &[&str]| hosts.iter().map(|h| (*h).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            spec(&[host.clone(), repo]),
+            (named(&["git.example.com"]), named(&["other.example.com"]), vec![])
+        );
+        // Without the repository, the host is as it was: the owner's for all their sessions.
+        assert_eq!(
+            spec(&[host]),
+            (vec![], named(&["git.example.com", "other.example.com"]), vec![])
+        );
     }
 
     #[test]

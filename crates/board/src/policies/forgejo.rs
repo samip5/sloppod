@@ -578,6 +578,9 @@ impl ForgejoPolicy {
             Ok(Err(e)) => return refuse(&format!("sloppod couldn't look the run up ({e})")),
             Err(_) => return refuse("looking the run up took too long"),
         };
+        if head.branch.is_empty() {
+            return refuse("sloppod can't tell which branch the run is of");
+        }
         if let Some(why) = git::not_its_run(session, repo, &head.repo, &head.branch) {
             return refuse(&why);
         }
