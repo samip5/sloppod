@@ -29,7 +29,7 @@ test("the user's tokens say which forge they're for and whose they are, and othe
   const offered = tokenChoices([forgejo('robot', 'bot'), credential('c', 'claude', {}), github('sam'), forgejo('me', 'personal')]);
   assert.deepEqual(
     offered.map((token) => token.label),
-    ['sam (sam name)', 'robot @ git.example.com (robot name, bot)', 'me @ git.example.com (me name, personal)'],
+    ['sam (sam name)', 'robot @ git.example.com (bot, robot name)', 'me @ git.example.com (personal, me name)'],
   );
   assert.deepEqual(offered.map(attribution), [
     'What the session pushes there is attributed to that person.',

@@ -3432,13 +3432,13 @@ test("a repository a bot of the user's reaches on a Forgejo is suggested as the 
     try {
       await page.reload();
       await box.fill('Fix the build in git.example.com/forge/tools, please');
-      await expect(row.getByRole('combobox', { name: 'Act as' })).toContainText('sloppod-bot @ git.example.com (robots, bot)');
+      await expect(row.getByRole('combobox', { name: 'Act as' })).toContainText('sloppod-bot @ git.example.com (bot, robots)');
       await expect(row.getByRole('combobox', { name: 'Repository' })).toHaveValue('git.example.com/forge/tools');
       await expect(card.getByText('What the session pushes there is attributed to that bot.')).toBeVisible();
 
       // Saved as a preset, it says who acts there.
       await page.getByTestId('save-preset').click();
-      await expect(page.getByTestId('preset-grants')).toContainText('git.example.com/forge/tools, as sloppod-bot @ git.example.com (robots, bot)');
+      await expect(page.getByTestId('preset-grants')).toContainText('git.example.com/forge/tools, as sloppod-bot @ git.example.com (bot, robots)');
       await page.keyboard.press('Escape');
 
       await box.press('Enter');
@@ -3927,7 +3927,7 @@ test('adds a repository on a Forgejo, one that is not listed only by its whole n
       await page.getByRole('option', { name: option }).click();
     };
     await (await sessionDetails(page)).getByRole('button', { name: 'Add repository…' }).click();
-    await actAs('sloppod-bot @ git.example.com (robots, bot)');
+    await actAs('sloppod-bot @ git.example.com (bot, robots)');
     await expect(picker.getByText('attributed to that bot')).toBeVisible();
     await expect(picker.getByTestId('unlisted-repo')).toHaveCount(0);
     await picker.getByRole('combobox', { name: 'Repository' }).click();
@@ -3937,7 +3937,7 @@ test('adds a repository on a Forgejo, one that is not listed only by its whole n
     ]);
     await page.keyboard.press('Escape');
 
-    await actAs('bo0tzz @ git.example.com (me, personal)');
+    await actAs('bo0tzz @ git.example.com (personal, me)');
     await expect(picker.getByText('attributed to that person')).toBeVisible();
     await expect(picker.getByText('git.example.com decides whether it reaches this one.')).toBeVisible();
     const other = picker.getByTestId('unlisted-repo');

@@ -42,6 +42,8 @@
     { value: APP, label: 'The GitHub App' },
     ...tokens.map((token) => ({ value: token.id, label: token.label })),
   ]);
+  /** A Forgejo's token is named with its host, which takes more room. */
+  const hosts = $derived(tokens.some((token) => token.host));
   const tokenOf = (row: RepoRow) => tokens.find((token) => token.id === row.credential);
   /** A row acting as a token that's no longer the user's (deleted since it was saved): nothing is offered until it acts as someone else. */
   const gone = (row: RepoRow) => !!row.credential && !tokenOf(row);
@@ -72,7 +74,7 @@
     {@const token = tokenOf(row)}
     <div class="flex flex-wrap items-end gap-2" data-testid="{testid}-repo">
       {#if tokens.length > 0 || gone(row)}
-        <div class="w-44">
+        <div class={['max-w-full', hosts ? 'w-80' : 'w-44']}>
           <Field label="Act as">
             <Select
               options={identitiesOf(row)}

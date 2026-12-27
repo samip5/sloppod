@@ -40,7 +40,7 @@ export function tokenChoice(credential: Credential): TokenChoice {
     const config = credential.config as unknown as ForgejoConfig;
     return {
       id: credential.id,
-      label: `${config.login} @ ${config.host} (${credential.name}, ${config.account})`,
+      label: `${config.login} @ ${config.host} (${config.account}, ${credential.name})`,
       host: config.host,
       account: config.account,
       repositories: config.repositories,
