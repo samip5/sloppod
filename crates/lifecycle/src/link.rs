@@ -15,6 +15,7 @@ use base64::Engine;
 use futures::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use sloppod_contracts::capability;
+use sloppod_contracts::forge::is_hosted;
 use sloppod_contracts::{AgentContext, InferenceContext, MemoryContext};
 use sloppod_protocol::api::SessionKind;
 use sloppod_protocol::link::{
@@ -128,7 +129,7 @@ pub fn transcript_stream(
     })
 }
 /// Who the session's commits are by (ADR 29): whoever it acts as on each repository. That's the owner's GitHub App,
-/// but on a repository its grant has it act on with one of the owner's GitHub tokens, the token's user. An identity
+/// but on a repository its grant has it act on with one of the owner's tokens, the account the token is of. An identity
 /// that can't be read leaves that repository's commits to the App's. The App's own is never made up, which would stay
 /// on the session's commits until the next change: without it, commits elsewhere name no one.
 pub struct IdentityLookup {
@@ -190,24 +191,27 @@ async fn identities_for(
         else {
             continue;
         };
-        let identity = match credentials.github_as(owner, Some(credential)).await {
-            Ok(user) => {
-                user.identity()
-                    .instrument(crate::github::acting_span(
-                        &session.to_string(),
-                        Some(credential),
-                    ))
-                    .await
+        let identity = async {
+            if is_hosted(repo) {
+                let forgejo = credentials.forgejo_for(owner, repo, Some(credential));
+                forgejo.await?.identity().await
+            } else {
+                let user = credentials.github_as(owner, Some(credential));
+                user.await?.identity().await
             }
-            Err(e) => Err(e),
-        };
+        }
+        .instrument(crate::github::acting_span(
+            &session.to_string(),
+            Some(credential),
+        ))
+        .await;
         match identity {
             Ok(identity) => repos.push(RepoIdentity {
                 repo: repo.to_owned(),
                 identity,
             }),
             Err(e) => {
-                tracing::warn!(%session, %repo, error = %e, "no git identity from the GitHub token")
+                tracing::warn!(%session, %repo, error = %e, "no git identity from the token")
             }
         }
     }

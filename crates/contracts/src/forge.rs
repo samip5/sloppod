@@ -56,6 +56,16 @@ impl<'a> RepoName<'a> {
     }
 }
 
+/// Whether `repo` is on a forge other than GitHub, by its name.
+pub fn is_hosted(repo: &str) -> bool {
+    RepoName::parse(repo).is_some_and(|repo| repo.host.is_some())
+}
+
+/// What the forge `repo` is on is called, in messages: a host other than GitHub's is a Forgejo (ADR 40).
+pub fn forge_of(repo: &str) -> &'static str {
+    if is_hosted(repo) { "Forgejo" } else { "GitHub" }
+}
+
 /// Whether `host` can be a forge's in a repository's name: a DNS name of at least two labels, not GitHub's or one under
 /// it, and not an address.
 fn is_forge_host(host: &str) -> bool {

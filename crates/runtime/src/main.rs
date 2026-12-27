@@ -662,7 +662,7 @@ async fn main() -> anyhow::Result<()> {
         &state,
         jobs::Job::GithubTokens,
         credentials::REACH_READ_EVERY,
-        |state, lease| async move { state.credentials.refresh_github_users(&lease).await },
+        |state, lease| async move { state.credentials.refresh_repository_tokens(&lease).await },
     );
     jobs::every(
         &state,
