@@ -325,7 +325,12 @@ impl ProposalKind for PullRequest {
         });
         let repo = payload["repo"].as_str().unwrap_or_default();
         let head = payload["head"].as_str().unwrap_or_default();
-        let since = self.pushes.mark().await.map_err(err)?;
+        // Before the head is read: a scheduled merge on a Forgejo is checked against the pushes since.
+        let since = if is_hosted(repo) {
+            Some(self.pushes.mark().await.map_err(err)?)
+        } else {
+            None
+        };
         let acting = self.app(session, repo).await?;
         let reviewed = payload["head_sha"].as_str().unwrap_or_default();
         let current = acting.forge().branch_sha(repo, head).await?;
@@ -370,7 +375,7 @@ impl ProposalKind for PullRequest {
                     number,
                     head,
                     reviewed,
-                    since,
+                    since: since.unwrap_or_else(chrono::Utc::now),
                 };
                 return Ok(set.on_opening(base, result).await);
             }
