@@ -3,6 +3,8 @@
 mod act_as;
 mod acting;
 mod code_review;
+#[cfg(test)]
+mod forgejo_tests;
 mod grant_request;
 mod issue_updates;
 mod issues;
