@@ -1257,6 +1257,15 @@ async fn a_run_is_of_the_branch_it_ran_on_in_the_repository_thats_in() {
             run(json!(true), "pull_request", "#3", pull(fork, 0)),
             at("git.example.com/x/r", "feature"),
         ),
+        // A comment on a pull request, whose run is the default branch's though it names the head.
+        (
+            run(json!(false), "issue_comment", "main", pull(own.clone(), 0)),
+            at(REPO, "main"),
+        ),
+        (
+            run(json!(false), "release", "feature", json!({})),
+            at("", ""),
+        ),
         // Said to be a fork's, but not which.
         (
             run(json!(true), "pull_request", "#3", pull(own.clone(), 0)),

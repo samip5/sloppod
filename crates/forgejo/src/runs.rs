@@ -55,8 +55,8 @@ impl Forgejo {
                 .unwrap_or_default();
         let prettyref = run["prettyref"].as_str()?;
         let from_fork = run["is_fork_pull_request"].as_bool() != Some(false);
-        // A run on a pull request's own ref is its head branch's. One about a pull request that runs on the base, as
-        // for `pull_request_target` or a comment, is the base's below, unless a fork had it run.
+        // A run on a pull request's own ref is its head branch's, `pull_request_target`'s too. One that's only about a
+        // pull request, as for a comment on it, runs on the default branch and is that one's, below.
         if from_fork || prettyref.starts_with('#') {
             let pull = &payload["pull_request"];
             let head = &pull["head"];
