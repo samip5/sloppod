@@ -232,37 +232,35 @@ impl Forgejo {
             planned.push((section, left_out));
         }
         let read: Vec<(Section, Shown)> = futures::stream::iter(planned)
-            .map(
-                |(section, left_out)| async move {
-                    let shown = match (&section, left_out) {
-                        (Section::Renamed { .. }, _) => Shown::Content(Vec::new(), Vec::new()),
-                        (_, Some(why)) => Shown::LeftOut(why),
-                        (Section::Changed(change), None) => {
-                            let side = |entry: Option<Entry>| async move {
-                                match entry {
-                                    Some(entry) => self.content(repo, &entry).await,
-                                    None => Ok(Some(Vec::new())),
-                                }
-                            };
-                            // Only its mode changed.
-                            let same = change.old.as_ref().map(|e| &e.sha)
-                                == change.new.as_ref().map(|e| &e.sha);
-                            if same {
-                                Shown::Content(Vec::new(), Vec::new())
-                            } else {
-                                match tokio::try_join!(
-                                    side(change.old.clone()),
-                                    side(change.new.clone())
-                                )? {
-                                    (Some(old), Some(new)) => Shown::Content(old, new),
-                                    _ => Shown::LeftOut(LeftOut::File),
-                                }
+            .map(|(section, left_out)| async move {
+                let shown = match (&section, left_out) {
+                    (Section::Renamed { .. }, _) => Shown::Content(Vec::new(), Vec::new()),
+                    (_, Some(why)) => Shown::LeftOut(why),
+                    (Section::Changed(change), None) => {
+                        let side = |entry: Option<Entry>| async move {
+                            match entry {
+                                Some(entry) => self.content(repo, &entry).await,
+                                None => Ok(Some(Vec::new())),
+                            }
+                        };
+                        // Only its mode changed.
+                        let same = change.old.as_ref().map(|e| &e.sha)
+                            == change.new.as_ref().map(|e| &e.sha);
+                        if same {
+                            Shown::Content(Vec::new(), Vec::new())
+                        } else {
+                            match tokio::try_join!(
+                                side(change.old.clone()),
+                                side(change.new.clone())
+                            )? {
+                                (Some(old), Some(new)) => Shown::Content(old, new),
+                                _ => Shown::LeftOut(LeftOut::File),
                             }
                         }
-                    };
-                    anyhow::Ok((section, shown))
-                },
-            )
+                    }
+                };
+                anyhow::Ok((section, shown))
+            })
             .buffered(AT_ONCE)
             .try_collect()
             .await?;
@@ -582,7 +580,7 @@ fn hunks(before: &[u8], after: &[u8]) -> String {
 
 /// A path as git writes it in a diff: in quotes, its bytes escaped, when it has unusual characters.
 fn quoted(prefix: &str, path: &str) -> String {
-    let unusual = |b: u8| b < 0x20 || b >= 0x7f || b == b'"' || b == b'\\';
+    let unusual = |b: u8| !(0x20..0x7f).contains(&b) || b == b'"' || b == b'\\';
     if !path.bytes().any(unusual) {
         return format!("{prefix}{path}");
     }
