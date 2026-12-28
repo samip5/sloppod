@@ -6900,6 +6900,7 @@ test('a pull request whose change moved since it was approved shows what changed
   const merge = page.getByTestId('merge-proposal');
   await expect(merge.getByRole('link')).toHaveText('#588 Retry with backoff');
   await expect(merge).toContainText('Its change moved since it was approved');
+  await expect(merge).not.toContainText('Forgejo merges whatever its head is');
   // The interdiff: the line of the change that was approved, and the one that replaced it.
   const interdiff = page.getByTestId('interdiff');
   await expect(interdiff.getByText('retry_with_backoff();', { exact: false })).toBeVisible();
