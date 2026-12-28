@@ -3,13 +3,32 @@
 //! `repo` is always a repository's whole name, `host/owner/name`; a method given one on another host fails rather than
 //! asking this Forgejo about it.
 
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use anyhow::{Context, bail};
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
-use sloppod_contracts::forge::{
-    Comparison, Forge, Issue, IssueChange, NewPull, Pull, PullChange, PullStatus, RunHead, RunRef,
-};
-use sloppod_contracts::{Manifest, Result};
+use base64::Engine;
+use sloppod_contracts::forge::{Comparison, Forge, RepoName};
+use sloppod_contracts::{Error, Manifest, Result};
 use sloppod_protocol::link::GitIdentity;
+use tokio::sync::OnceCell;
+
+mod diff;
+mod history;
+mod http;
+mod inspect;
+mod issues;
+mod pulls;
+mod runs;
+#[cfg(any(test, feature = "test-util"))]
+pub mod tests;
+
+pub use inspect::TokenInfo;
+
+/// A repository, a base commit and a head commit.
+type CommitPair = (String, String, String);
 
 /// A Forgejo, acted on as the account its token is of.
 pub struct Forgejo {
@@ -19,20 +38,22 @@ pub struct Forgejo {
     token: String,
     login: String,
     http: reqwest::Client,
+    identity: OnceCell<GitIdentity>,
+    /// What [`Forgejo::conflicts`] found, so a pair of commits that's waiting is worked out once.
+    conflicts: Mutex<HashMap<CommitPair, Vec<String>>>,
 }
 
-/// What a token is found to be when it's added or read again.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TokenInfo {
-    pub login: String,
-    pub user_id: Option<u64>,
-    /// Whole names (`host/owner/name`), as the Forgejo spells them.
-    pub repositories: Vec<String>,
-    /// Those of them the token can push to.
-    pub writable: Vec<String>,
-    /// It reaches more than were listed.
-    pub more_repositories: bool,
-    pub version: String,
+/// Whether `host` can be a Forgejo's in a repository's name.
+fn is_host(host: &str) -> bool {
+    RepoName::parse(&format!("{host}/o/r")).is_some_and(|name| name.host == Some(host))
+}
+
+/// Whether `login` can be an account's on a Forgejo. It goes before a `:` in git's credentials.
+fn is_login(login: &str) -> bool {
+    !login.is_empty()
+        && login
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
 impl Forgejo {
@@ -42,8 +63,27 @@ impl Forgejo {
 
     /// One whose requests go to `base` in place of `https://<host>`: a fake one, for tests.
     pub fn with_base(base: &str, host: &str, token: String, login: String) -> anyhow::Result<Self> {
-        let _ = (base, host, token, login);
-        todo!()
+        if !is_host(host) {
+            bail!("{host:?} isn't a host a Forgejo can be on");
+        }
+        if token.is_empty() || !token.bytes().all(|b| b.is_ascii_graphic()) {
+            bail!("the token is empty or has characters no Forgejo's token has");
+        }
+        Ok(Self {
+            host: host.to_owned(),
+            base: base.trim_end_matches('/').to_owned(),
+            token,
+            login,
+            http: reqwest::Client::builder()
+                .user_agent("sloppod")
+                // One followed would take the token wherever it points.
+                .redirect(reqwest::redirect::Policy::none())
+                .connect_timeout(Duration::from_secs(10))
+                .timeout(Duration::from_secs(60))
+                .build()?,
+            identity: OnceCell::new(),
+            conflicts: Mutex::default(),
+        })
     }
 
     pub fn host(&self) -> &str {
@@ -56,33 +96,92 @@ impl Forgejo {
 
     /// The `Authorization` header git's requests carry.
     pub fn git_authorization(&self) -> String {
-        todo!()
+        let pair = format!("{}:{}", self.login, self.token);
+        format!(
+            "Basic {}",
+            base64::engine::general_purpose::STANDARD.encode(pair)
+        )
     }
 
     /// The `Authorization` header the API's requests carry.
     pub fn api_authorization(&self) -> String {
-        todo!()
+        format!("token {}", self.token)
     }
 
-    /// Who commits made as this account are by.
-    pub async fn identity(&self) -> anyhow::Result<GitIdentity> {
-        todo!()
+    /// The diff from `base` to the commit `sha`, as of their merge base. A commit, unlike a branch, can't move
+    /// between being named and being read. What's too big to show is left out, and the diff says so where it would be.
+    pub async fn diff_to(&self, repo: &str, base: &str, sha: &str) -> anyhow::Result<String> {
+        let changes = self
+            .changes(repo, base, sha)
+            .await?
+            .with_context(|| format!("{base} or {sha} isn't on {repo}"))?;
+        self.diff_of(repo, &changes).await
     }
 
-    /// Asks what `token` is. `Ok(Err(_))` is the Forgejo refusing it, or not being one, with a reason for the user.
-    /// A token limited to repositories can't read whose it is or list what it reaches, so `login` and `repositories`
-    /// (`owner/name` or whole names) are what the user says of them, each repository checked; with neither, both are
-    /// read from the Forgejo.
-    pub async fn inspect(
+    async fn diff_of(&self, repo: &str, changes: &history::Changes) -> anyhow::Result<String> {
+        if changes.commits.is_empty() {
+            return Ok(String::new());
+        }
+        self.diff(repo, &changes.merge_base, &changes.head_sha)
+            .await
+    }
+
+    async fn comparison(
+        &self,
+        repo: &str,
         base: &str,
-        host: &str,
-        token: &str,
-        login: Option<&str>,
-        repositories: &[String],
-    ) -> anyhow::Result<std::result::Result<TokenInfo, String>> {
-        let _ = (base, host, token, login, repositories);
-        todo!()
+        head: &str,
+    ) -> anyhow::Result<Option<Comparison>> {
+        let Some(changes) = self.changes(repo, base, head).await? else {
+            return Ok(None);
+        };
+        Ok(Some(Comparison {
+            diff: self.diff_of(repo, &changes).await?,
+            ahead_by: changes.commits.len() as u64,
+            commits: changes.commits,
+            head_sha: changes.head_sha,
+        }))
     }
+
+    async fn paths(
+        &self,
+        repo: &str,
+        base: &str,
+        head: &str,
+    ) -> anyhow::Result<Option<Vec<String>>> {
+        let Some(changes) = self.changes(repo, base, head).await? else {
+            return Ok(None);
+        };
+        if changes.commits.is_empty() {
+            return Ok(Some(Vec::new()));
+        }
+        let files = self
+            .changed_files(repo, &changes.merge_base, &changes.head_sha)
+            .await?;
+        Ok(Some(files.into_iter().map(|file| file.path).collect()))
+    }
+
+    async fn has_branch(&self, repo: &str, branch: &str) -> anyhow::Result<bool> {
+        if self.branch(repo, branch).await?.is_some() {
+            return Ok(true);
+        }
+        self.check_seen(repo).await?;
+        Ok(false)
+    }
+
+    async fn default_branch_of(&self, repo: &str) -> anyhow::Result<String> {
+        let info = self.get_json(&self.repo_path(repo, "")?, &[]).await?;
+        info["default_branch"]
+            .as_str()
+            .filter(|branch| !branch.is_empty())
+            .map(str::to_owned)
+            .context("repository without default branch")
+    }
+}
+
+/// With its causes, which a contract's error, being text, would lose.
+fn err(e: anyhow::Error) -> Error {
+    Error::new(format!("{e:#}"))
 }
 
 #[async_trait]
@@ -91,134 +190,51 @@ impl Forge for Forgejo {
         Manifest::builtin("forgejo")
     }
 
-    async fn default_branch(&self, _repo: &str) -> Result<String> {
-        todo!()
+    async fn default_branch(&self, repo: &str) -> Result<String> {
+        self.default_branch_of(repo).await.map_err(err)
     }
 
-    async fn branch_sha(&self, _repo: &str, _branch: &str) -> Result<String> {
-        todo!()
+    async fn branch_sha(&self, repo: &str, branch: &str) -> Result<String> {
+        self.commit_of(repo, branch)
+            .await
+            .map_err(err)?
+            .ok_or_else(|| Error::new(format!("{branch} isn't on {repo}")))
     }
 
-    async fn branch_exists(&self, _repo: &str, _branch: &str) -> Result<bool> {
-        todo!()
+    async fn branch_exists(&self, repo: &str, branch: &str) -> Result<bool> {
+        self.has_branch(repo, branch).await.map_err(err)
     }
 
-    async fn compare(&self, _repo: &str, _base: &str, _head: &str) -> Result<Option<Comparison>> {
-        todo!()
+    async fn compare(&self, repo: &str, base: &str, head: &str) -> Result<Option<Comparison>> {
+        self.comparison(repo, base, head).await.map_err(err)
     }
 
     async fn changed_paths(
         &self,
-        _repo: &str,
-        _base: &str,
-        _head: &str,
+        repo: &str,
+        base: &str,
+        head: &str,
     ) -> Result<Option<Vec<String>>> {
-        todo!()
+        self.paths(repo, base, head).await.map_err(err)
     }
 
     async fn open_pull_base(
         &self,
-        _repo: &str,
-        _branch: &str,
-        _pull: Option<u64>,
+        repo: &str,
+        branch: &str,
+        pull: Option<u64>,
     ) -> Result<Option<String>> {
-        todo!()
+        self.base_of_open_pull(repo, branch, pull)
+            .await
+            .map_err(err)
     }
 
     async fn descends_from(
         &self,
-        _repo: &str,
-        _ancestor: &str,
-        _commit: &str,
+        repo: &str,
+        ancestor: &str,
+        commit: &str,
     ) -> Result<Option<bool>> {
-        todo!()
-    }
-}
-
-/// What proposals, following and events use (ADR 40, steps 3 and 4).
-impl Forgejo {
-    pub async fn pull(&self, _repo: &str, _number: u64) -> Result<Pull> {
-        todo!()
-    }
-
-    /// The open pull requests whose head is `branch` of `repo` itself, not a fork's of the same name.
-    pub async fn open_pulls_from(&self, _repo: &str, _branch: &str) -> Result<Vec<Pull>> {
-        todo!()
-    }
-
-    /// Its checks, reviews and whether it merges, in one reading.
-    pub async fn pull_status(&self, _repo: &str, _number: u64) -> Result<PullStatus> {
-        todo!()
-    }
-
-    pub async fn create_pull(&self, _repo: &str, _pull: &NewPull) -> Result<Pull> {
-        todo!()
-    }
-
-    pub async fn update_pull(&self, _repo: &str, _number: u64, _change: &PullChange) -> Result<()> {
-        todo!()
-    }
-
-    /// Schedules the merge of `number` for when its checks succeed, having checked that its head is `sha`. The Forgejo
-    /// doesn't hold it to that commit: whoever lets a push to its branch through cancels it first
-    /// ([`Forgejo::cancel_auto_merge`]).
-    pub async fn schedule_merge(&self, _repo: &str, _number: u64, _sha: &str) -> Result<()> {
-        todo!()
-    }
-
-    /// Cancels the scheduled merge of every open pull request from `branch` of `repo`: the ones that had one.
-    pub async fn cancel_auto_merge(&self, _repo: &str, _branch: &str) -> Result<Vec<u64>> {
-        todo!()
-    }
-
-    /// Cancels the scheduled merge of one pull request; whether it had one.
-    pub async fn cancel_merge(&self, _repo: &str, _number: u64) -> Result<bool> {
-        todo!()
-    }
-
-    pub async fn issue(&self, _repo: &str, _number: u64) -> Result<Issue> {
-        todo!()
-    }
-
-    pub async fn open_issues(&self, _repo: &str) -> Result<Vec<Issue>> {
-        todo!()
-    }
-
-    /// Issues, not pull requests, updated since `since`, open or closed.
-    pub async fn issues_since(&self, _repo: &str, _since: DateTime<Utc>) -> Result<Vec<Issue>> {
-        todo!()
-    }
-
-    pub async fn create_issue(
-        &self,
-        _repo: &str,
-        _title: &str,
-        _body: &str,
-        _labels: &[String],
-    ) -> Result<Issue> {
-        todo!()
-    }
-
-    /// Changes an issue, or a pull request's issue half (labels, comments share its number).
-    pub async fn update_issue(
-        &self,
-        _repo: &str,
-        _number: u64,
-        _change: &IssueChange,
-    ) -> Result<()> {
-        todo!()
-    }
-
-    pub async fn comment(&self, _repo: &str, _number: u64, _body: &str) -> Result<()> {
-        todo!()
-    }
-
-    pub async fn comments(&self, _repo: &str, _number: u64) -> Result<Vec<String>> {
-        todo!()
-    }
-
-    /// Which branch and commit a workflow run, or the run a job is of, ran on; none when there's no such run.
-    pub async fn run_head(&self, _repo: &str, _run: RunRef) -> Result<Option<RunHead>> {
-        todo!()
+        self.descends(repo, ancestor, commit).await.map_err(err)
     }
 }
