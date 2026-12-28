@@ -795,6 +795,35 @@ async fn a_forgejo_s_repository_is_asked_for_as_a_bot_and_only_by_name_as_the_ow
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_forgejo_grant_whose_token_cant_reach_it_is_pointed_out(db: PgPool) {
+    use sloppod_contracts::Grant;
+
+    let credentials = grant_credentials(&db).await;
+    let bot = forgejo_token(&db, "helper", "bot", "git.example.com/o/r", true).await;
+    let warned = async |repo: &str, credential: Option<Uuid>| {
+        let mut params = json!({"repo": repo, "access": "rw"});
+        if let Some(credential) = credential {
+            params["credential"] = json!(credential.to_string());
+        }
+        crate::grants::reach_warning(&credentials, "dev", &Grant::new("repo", params)).await
+    };
+    assert_eq!(warned("git.example.com/o/r", Some(bot)).await, None);
+    for (repo, credential, why) in [
+        ("git.example.com/o/other", Some(bot), "doesn't reach it"),
+        ("git.other.com/o/r", Some(bot), "doesn't reach it"),
+        (
+            "git.example.com/o/r",
+            Some(Uuid::nil()),
+            "Forgejo token it acts with on git.example.com/o/r is gone",
+        ),
+        ("git.example.com/o/r", None, "names no token"),
+    ] {
+        let said = warned(repo, credential).await.unwrap();
+        assert!(said.contains(why) && !said.contains("GitHub"), "{said}");
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_branch_on_a_forgejo_is_asked_for_by_name_or_by_pull_request(db: PgPool) {
     use sloppod_contracts::{Grant, ProposalKind};
     use sloppod_forgejo::tests::{Fake, HOST, serve};
