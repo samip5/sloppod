@@ -15,7 +15,8 @@ use sloppod_contracts::{
     repo_from_git_path,
 };
 use sloppod_forgejo::Forgejo;
-use sloppod_github::PushLog;
+use sloppod_github::{PushLog, acting_span};
+use tracing::Instrument;
 
 use super::git::{self, GitRequest, Push, Service, proposal_hint};
 
@@ -519,7 +520,11 @@ impl ForgejoPolicy {
             if request.method == "POST"
                 && let Some(run) = api.rerun()
             {
-                return self.rerun(session, request, &api.repo, run).await;
+                let span = acting_span(&session.session_id, session.repo_credential(&api.repo));
+                return self
+                    .rerun(session, request, &api.repo, run)
+                    .instrument(span)
+                    .await;
             }
             if read && session.repo_credential(&api.repo).is_some() {
                 if !api.is_readable() {
@@ -695,7 +700,9 @@ impl RequestPolicy for ForgejoPolicy {
             return Ok(clone_refusal(&repo));
         }
         if let Some(git) = GitRequest::parse(request) {
-            return self.git(session, request, git).await;
+            let named = format!("{host}/{}", git.repo);
+            let span = acting_span(&session.session_id, session.repo_credential(&named));
+            return self.git(session, request, git).instrument(span).await;
         }
         if read {
             return Ok(anonymous());
