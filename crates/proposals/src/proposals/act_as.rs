@@ -207,6 +207,7 @@ impl ProposalKind for ActAsOwner {
         Ok(json!({
             "message": repo_granted_as(&repo, &token, session_id, branches),
             "login": token.config("login").unwrap_or_default(),
+            "granted_repo": repo,
         }))
     }
 }

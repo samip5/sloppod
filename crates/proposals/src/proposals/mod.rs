@@ -1707,6 +1707,13 @@ async fn announce(state: &AppState, kind: &dyn ProposalKind, carried: Carried) {
     if changed_grants(&proposal) {
         lifecycle::follow_grants(state, session_id).await;
     }
+    if let Some(repo) = proposal
+        .result
+        .as_ref()
+        .and_then(|result| result["granted_repo"].as_str())
+    {
+        lifecycle::repo_granted(state, session_id, repo).await;
+    }
     state.hub.broadcast_session(session_id).await;
     // The session heard how its review ended already, and there was nothing else to do.
     if kind.is_review() && proposal.error.is_none() {

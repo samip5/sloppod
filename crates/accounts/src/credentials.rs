@@ -1809,6 +1809,31 @@ impl Credentials {
         config: Value,
         client: GitHubApp,
     ) -> Uuid {
+        let id = self.add_row(owner, kind, config).await;
+        self.github
+            .lock()
+            .await
+            .insert(id, (Vec::new(), Arc::new(client)));
+        id
+    }
+
+    /// Stores `client` as one of the owner's `forgejo` tokens, with `config` (its `host` and `login` the client's
+    /// unless given), without asking the Forgejo, and returns its id.
+    pub async fn add_forgejo_client(&self, owner: &str, config: Value, client: Forgejo) -> Uuid {
+        let mut stored = serde_json::json!({"host": client.host(), "login": client.login()});
+        if let (Some(stored), Value::Object(config)) = (stored.as_object_mut(), config) {
+            stored.extend(config);
+        }
+        let id = self.add_row(owner, FORGEJO, stored).await;
+        self.forgejo
+            .lock()
+            .await
+            .insert(id, (Vec::new(), Arc::new(client)));
+        id
+    }
+
+    /// A credential with no secret, whose client the caller puts in the cache.
+    async fn add_row(&self, owner: &str, kind: &str, config: Value) -> Uuid {
         let id = Uuid::new_v4();
         sqlx::query(
             "insert into credentials (id, owner, kind, name, config, secret, is_default) \
@@ -1823,10 +1848,6 @@ impl Credentials {
         .execute(&self.db)
         .await
         .unwrap();
-        self.github
-            .lock()
-            .await
-            .insert(id, (Vec::new(), Arc::new(client)));
         id
     }
 }

@@ -70,3 +70,11 @@ To settle on the way:
 2026-12-28: what a session's reads get the token for is a list of the API's routes under a granted repository, not every `GET`. One of those hands out a CI runner's registration token, and others show webhooks' settings. Requests that ask to act as another account (`sudo`, by which a site administrator's token does) or bring a token in the query are refused.
 
 2026-12-28: a token made for chosen repositories can't say whose it is or what it reaches, since Forgejo gives such tokens only the repository and issue scopes. The user then says both when adding it, and each repository is checked with the token.
+
+2026-12-28: what the request policy decides beyond the list of routes:
+
+- **Bodies.** A `GET` with a body is refused, as is a re-run of CI with one: Forgejo reads a form's fields from the body as it reads the query, `sudo` among them.
+- **Answers about other repositories.** A comparison with a fork (`main...someone:branch`), a repository's forks, and an issue's timeline, dependencies and blocks are refused, since they answer with what the token reads elsewhere.
+- **Pushes.** Every branch's scheduled merge is cancelled before the push is let through, and a push that called one off is refused once, saying so. Nothing turns the merge back on after a rebase, as on GitHub (#106), since Forgejo wouldn't hold it to the commit that was compared. The push is logged before the cancelling, so whoever schedules a merge has to look for a push in the log after scheduling it, and cancel it if there is one.
+- **LFS** is as on GitHub: its transfers are refused.
+- **Egress** is applied again when a session is granted a repository on a Forgejo, which brings its host with it.

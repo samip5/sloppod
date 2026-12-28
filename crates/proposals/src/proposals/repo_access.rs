@@ -203,7 +203,7 @@ impl ProposalKind for RepoAccess {
             .await
             .map_err(err)?;
         let session_id: Uuid = session.session_id.parse().map_err(err)?;
-        Ok(json!({"message": repo_granted(repo, session_id, branches)}))
+        Ok(json!({"message": repo_granted(repo, session_id, branches), "granted_repo": repo}))
     }
 }
 
