@@ -795,6 +795,68 @@ async fn a_forgejo_s_repository_is_asked_for_as_a_bot_and_only_by_name_as_the_ow
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_branch_on_a_forgejo_is_asked_for_by_name_or_by_pull_request(db: PgPool) {
+    use sloppod_contracts::{Grant, ProposalKind};
+    use sloppod_forgejo::tests::{Fake, HOST, serve};
+
+    let credentials = grant_credentials(&db).await;
+    let fake = Fake::with_repo("o/r");
+    fake.commit("o/r", "feat/x", "Change", &[("a", Some("a"))]);
+    let number = fake.open_pull("o/r", "feat/x", "main");
+    let theirs = fake.open_pull("o/r", "feat/x", "main");
+    fake.pull("o/r", theirs, |p| p.head_repo = Some("ada/r".into()));
+    let closed = fake.open_pull("o/r", "feat/x", "main");
+    fake.pull("o/r", closed, |p| p.open = false);
+    let (_fake, forgejo) = serve(fake).await;
+    let token = credentials
+        .add_forgejo_client("dev", json!({"account": "bot"}), forgejo)
+        .await;
+    let repo = format!("{HOST}/o/r");
+    let id = session(&db, "dev").await;
+    db::add_grant(
+        &db,
+        id,
+        &Grant::new(
+            "repo",
+            json!({
+                "repo": repo, "access": "rw", "branches": "named", "credential": token.to_string(), "account": "bot",
+            }),
+        ),
+    )
+    .await
+    .unwrap();
+    let context = db::get_session(&db, id).await.unwrap().unwrap().context();
+    let kind = crate::proposals::GrantRequest::new(db.clone(), credentials.clone(), Vec::new());
+    let ask = async |params: Value| {
+        let mut params = params;
+        params["repo"] = json!(repo);
+        let asked = json!({"capability": "branch", "params": params, "reason": "r"});
+        kind.prepare(&context, asked).await
+    };
+
+    let pull = ask(json!({"pull": number})).await.unwrap();
+    assert_eq!(pull["params"]["branch"], "feat/x");
+    assert_eq!(pull["params"]["title"], "Change feat/x");
+    assert_eq!(
+        pull["params"]["url"],
+        format!("https://{HOST}/o/r/pulls/{number}")
+    );
+    let fork = ask(json!({"pull": theirs})).await.unwrap_err();
+    assert!(
+        fork.0.contains(&format!("is on {HOST}/ada/r")),
+        "{}",
+        fork.0
+    );
+    let shut = ask(json!({"pull": closed})).await.unwrap_err();
+    assert!(shut.0.contains("isn't open"), "{}", shut.0);
+
+    let there = ask(json!({"branch": "feat/x"})).await.unwrap();
+    assert_eq!(there["params"]["exists"], true);
+    let new = ask(json!({"branch": "feat/y"})).await.unwrap();
+    assert_eq!(new["params"]["exists"], false);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_proposal_carries_over_the_review_its_sub_session_s_report_passed(db: PgPool) {
     use sloppod_contracts::ReviewSubject;
 

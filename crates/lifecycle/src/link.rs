@@ -1876,6 +1876,48 @@ mod git_identity_tests {
         assert_eq!(older.repos.len(), 1);
     }
 
+    #[sqlx::test(migrator = "crate::db::MIGRATOR")]
+    async fn commits_on_a_forgejo_are_by_the_account_acted_as_there(db: sqlx::PgPool) {
+        use sloppod_forgejo::tests::{Fake, HOST, serve};
+
+        let key = base64::engine::general_purpose::STANDARD.encode([7u8; 32]);
+        let credentials = Credentials::new(db, crate::vault::Vault::from_base64(&key).unwrap())
+            .await
+            .unwrap();
+        let (_fake, forgejo) = serve(Fake::with_repo("o/r")).await;
+        let login = forgejo.login().to_owned();
+        let token = credentials
+            .add_forgejo_client("dev", json!({"account": "bot"}), forgejo)
+            .await
+            .to_string();
+        let on = |repo: &str| {
+            Grant::new(
+                capability::REPO,
+                json!({"repo": repo, "access": "rw", "branch": "b", "credential": token, "account": "bot"}),
+            )
+        };
+        let hosted = format!("{HOST}/o/r");
+        // Its token says nothing of who commits are by on another host, nor on GitHub.
+        let grants = [on(&hosted), on("git.other.com/o/r"), on("o/r")];
+        let found = super::identities_for(&credentials, "dev", Uuid::new_v4(), &grants).await;
+        // Without a GitHub App there's no default, and nothing to try again.
+        assert!(found.app_error.is_none());
+        assert_eq!(found.identities.default, None);
+        let [only] = found.identities.repos.as_slice() else {
+            panic!("{:?}", found.identities.repos);
+        };
+        assert_eq!(only.repo, hosted);
+        assert!(!only.identity.name.is_empty());
+        assert!(
+            only.identity
+                .email
+                .to_lowercase()
+                .starts_with(&format!("{}@", login.to_lowercase())),
+            "{}",
+            only.identity.email
+        );
+    }
+
     fn identities(name: &str) -> GitIdentities {
         GitIdentities {
             default: Some(GitIdentity {
