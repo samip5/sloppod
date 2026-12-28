@@ -2,7 +2,7 @@ use std::sync::Mutex;
 
 use serde_json::json;
 use sloppod_contracts::forge::Comparison;
-use sloppod_contracts::{Grant, SessionRole};
+use sloppod_contracts::{Error, Grant, SessionRole};
 use sloppod_github::LocalPushes;
 
 use super::super::pack::tests::{Entry, commit, pack};
@@ -435,10 +435,16 @@ async fn nobody_is_impersonated_and_no_token_comes_from_the_query() {
     );
     // The Forgejo reads a form in a `GET`'s body as it reads the query.
     let mut form = get("/api/v1/repos/o/r/issues");
-    form.headers
-        .insert("content-type".into(), "multipart/form-data; boundary=x".into());
-    form.body = b"--x\r\ncontent-disposition: form-data; name=\"sudo\"\r\n\r\nadmin\r\n--x--".to_vec();
-    assert!(refused(&decide(&policy, &session, &form).await, "with a body"));
+    form.headers.insert(
+        "content-type".into(),
+        "multipart/form-data; boundary=x".into(),
+    );
+    form.body =
+        b"--x\r\ncontent-disposition: form-data; name=\"sudo\"\r\n\r\nadmin\r\n--x--".to_vec();
+    assert!(refused(
+        &decide(&policy, &session, &form).await,
+        "with a body"
+    ));
     for (name, value) in [("content-length", "9"), ("transfer-encoding", "chunked")] {
         let mut said = get("/api/v1/repos/o/r/issues");
         said.headers.insert(name.into(), value.into());
@@ -811,7 +817,12 @@ async fn a_push_updates_only_the_session_s_branches() {
     }
     fake.asked.lock().unwrap().clear();
     for (name, old, new, why) in [
-        ("refs/heads/main", &head, &new, "`refs/heads/main` was refused"),
+        (
+            "refs/heads/main",
+            &head,
+            &new,
+            "`refs/heads/main` was refused",
+        ),
         ("refs/heads/main", &head, &zero, "was refused"),
         // A push there opens a pull request.
         ("refs/for/main", &zero, &new, "`refs/for/main` was refused"),
@@ -834,7 +845,10 @@ async fn a_push_updates_only_the_session_s_branches() {
         ("refs/heads/sloppod/s", &zero, &new),
         ("refs/heads/main", &head, &new),
     ]);
-    assert!(refused(&decide(&policy, &session, &both).await, "was refused"));
+    assert!(refused(
+        &decide(&policy, &session, &both).await,
+        "was refused"
+    ));
     assert!(landed.try_recv().is_err());
     assert!(fake.asked.lock().unwrap().is_empty());
 
@@ -930,7 +944,10 @@ async fn a_push_with_options_is_refused_however_they_are_asked_for() {
         b"0000".to_vec(),
     ]
     .concat();
-    assert!(refused(&decide(&policy, &session, &twice).await, "push options"));
+    assert!(refused(
+        &decide(&policy, &session, &twice).await,
+        "push options"
+    ));
     assert!(landed.try_recv().is_err());
 }
 
@@ -1088,7 +1105,10 @@ fn another_policy_never_gets_a_forgejo_s_host() {
     );
 
     let with = working();
-    assert_eq!(deciding(&with, "GIT.example.com"), Some(("forgejo".into(), true)));
+    assert_eq!(
+        deciding(&with, "GIT.example.com"),
+        Some(("forgejo".into(), true))
+    );
     assert_eq!(policies.hosts_for(&with), [HOST]);
     assert_eq!(
         deciding(&with, "api.example.com"),

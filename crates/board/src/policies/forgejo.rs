@@ -260,8 +260,12 @@ impl<'a> ApiRepo<'a> {
     /// The CI run or job a re-run is of: `actions/runs/<id>/rerun`, `actions/jobs/<id>/rerun`.
     fn rerun(&self) -> Option<RunRef> {
         match self.sent.as_slice() {
-            ["actions", "runs", id, "rerun"] if is_number(id) => Some(RunRef::Run(id.parse().ok()?)),
-            ["actions", "jobs", id, "rerun"] if is_number(id) => Some(RunRef::Job(id.parse().ok()?)),
+            ["actions", "runs", id, "rerun"] if is_number(id) => {
+                Some(RunRef::Run(id.parse().ok()?))
+            }
+            ["actions", "jobs", id, "rerun"] if is_number(id) => {
+                Some(RunRef::Job(id.parse().ok()?))
+            }
             _ => None,
         }
     }

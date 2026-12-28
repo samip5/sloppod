@@ -2961,12 +2961,20 @@ mod tests {
         let named = |hosts: &[&str]| hosts.iter().map(|h| (*h).to_owned()).collect::<Vec<_>>();
         assert_eq!(
             spec(&[host.clone(), repo]),
-            (named(&["git.example.com"]), named(&["other.example.com"]), vec![])
+            (
+                named(&["git.example.com"]),
+                named(&["other.example.com"]),
+                vec![]
+            )
         );
         // Without the repository, the host is as it was: the owner's for all their sessions.
         assert_eq!(
             spec(&[host]),
-            (vec![], named(&["git.example.com", "other.example.com"]), vec![])
+            (
+                vec![],
+                named(&["git.example.com", "other.example.com"]),
+                vec![]
+            )
         );
     }
 

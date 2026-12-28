@@ -161,65 +161,62 @@ impl GitHubPolicy {
                         Err(refusal) => return Ok(refusal),
                     };
                     if let Some(push) = push {
-                            if let Some(refusal) =
-                                git::refuse_push(session, app.as_ref(), repo, branch, request, &push).await?
-                            {
-                                return Ok(push.reject(&refusal));
+                        if let Some(refusal) =
+                            git::refuse_push(session, app.as_ref(), repo, branch, request, &push)
+                                .await?
+                        {
+                            return Ok(push.reject(&refusal));
+                        }
+                        // Auto-merge must only merge what was reviewed (ADR 3): new commits on its head turn
+                        // it off. If every pull request it's turned off for knows what was reviewed, the push goes
+                        // through and is rechecked once it lands: auto-merge goes back on if the change is still
+                        // the one reviewed (#106), and the agent hears either way. Otherwise the agent hears
+                        // before the push goes through.
+                        for ((name, old), new) in push.refs.iter().zip(&push.old).zip(&push.new) {
+                            let Some(pushed) = name.strip_prefix("refs/heads/") else {
+                                continue;
+                            };
+                            landing.push((pushed.to_owned(), new.clone()));
+                            self.pushes.admit(repo, pushed, old).await.map_err(err)?;
+                            // Holds the branch until this push is decided, and from now on no recheck of an earlier
+                            // push turns auto-merge back on.
+                            let mut admission =
+                                self.rechecks.admit(repo, pushed).await.map_err(err)?;
+                            let waiting = admission.waiting();
+                            let disabled =
+                                app.disable_auto_merge(repo, pushed).await.map_err(err)?;
+                            if disabled.is_empty() && waiting.is_empty() {
+                                admission.pass().await.map_err(err)?;
+                                continue;
                             }
-                            // Auto-merge must only merge what was reviewed (ADR 3): new commits on its head turn
-                            // it off. If every pull request it's turned off for knows what was reviewed, the push goes
-                            // through and is rechecked once it lands: auto-merge goes back on if the change is still
-                            // the one reviewed (#106), and the agent hears either way. Otherwise the agent hears
-                            // before the push goes through.
-                            for ((name, old), new) in push.refs.iter().zip(&push.old).zip(&push.new)
-                            {
-                                let Some(pushed) = name.strip_prefix("refs/heads/") else {
-                                    continue;
+                            let reviewed = match (session.session_id.parse(), is_deletion(new)) {
+                                (Ok(session_id), false) => admission
+                                    .reviewed(&disabled)
+                                    .await
+                                    .map_err(err)?
+                                    .map(|pulls| (session_id, pulls)),
+                                _ => None,
+                            };
+                            if let Some((session_id, pulls)) = reviewed {
+                                let pusher = Pusher {
+                                    session: session_id,
+                                    owner: session.owner.clone(),
+                                    credential: session.repo_credential(repo).map(str::to_owned),
+                                    sha: new.clone(),
                                 };
-                                landing.push((pushed.to_owned(), new.clone()));
-                                self.pushes.admit(repo, pushed, old).await.map_err(err)?;
-                                // Holds the branch until this push is decided, and from now on no recheck of an earlier
-                                // push turns auto-merge back on.
-                                let mut admission =
-                                    self.rechecks.admit(repo, pushed).await.map_err(err)?;
-                                let waiting = admission.waiting();
-                                let disabled =
-                                    app.disable_auto_merge(repo, pushed).await.map_err(err)?;
-                                if disabled.is_empty() && waiting.is_empty() {
-                                    admission.pass().await.map_err(err)?;
-                                    continue;
-                                }
-                                let reviewed = match (session.session_id.parse(), is_deletion(new))
-                                {
-                                    (Ok(session_id), false) => admission
-                                        .reviewed(&disabled)
-                                        .await
-                                        .map_err(err)?
-                                        .map(|pulls| (session_id, pulls)),
-                                    _ => None,
-                                };
-                                if let Some((session_id, pulls)) = reviewed {
-                                    let pusher = Pusher {
-                                        session: session_id,
-                                        owner: session.owner.clone(),
-                                        credential: session
-                                            .repo_credential(repo)
-                                            .map(str::to_owned),
-                                        sha: new.clone(),
-                                    };
-                                    self.rechecks
-                                        .send(admission.recheck(pulls, pusher).await.map_err(err)?);
-                                } else {
-                                    admission.forget().await.map_err(err)?;
-                                    let mut affected = disabled.clone();
-                                    affected.extend(waiting.iter().copied());
-                                    affected.sort_unstable();
-                                    affected.dedup();
-                                    let message = git::merge_called_off(repo, pushed, &affected);
-                                    return Ok(push.reject(&message));
-                                }
+                                self.rechecks
+                                    .send(admission.recheck(pulls, pusher).await.map_err(err)?);
+                            } else {
+                                admission.forget().await.map_err(err)?;
+                                let mut affected = disabled.clone();
+                                affected.extend(waiting.iter().copied());
+                                affected.sort_unstable();
+                                affected.dedup();
+                                let message = git::merge_called_off(repo, pushed, &affected);
+                                return Ok(push.reject(&message));
                             }
                         }
+                    }
                 }
                 let token = app.push_token(repo).await.map_err(err)?;
                 git::landing_on_board(&self.board, session, repo, landing);
@@ -700,7 +697,6 @@ fn graphql_is_read_only(body: &[u8]) -> std::result::Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::super::git::{is_push_probe, pushed_refs};
-    use super::super::pack;
     use super::*;
 
     fn context(role: sloppod_contracts::SessionRole) -> SessionContext {

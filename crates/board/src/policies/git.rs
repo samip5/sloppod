@@ -107,9 +107,8 @@ pub(super) async fn refuse_push(
         let pushed = pushed.get_or_insert_with(|| {
             pack::commits(request.body.get(push.rest..).unwrap_or_default())
         });
-        let descends = |commit: String| async move {
-            Ok(forge.descends_from(repo, old, &commit).await?)
-        };
+        let descends =
+            |commit: String| async move { Ok(forge.descends_from(repo, old, &commit).await?) };
         match pack::fast_forward(pushed, old, new, descends, deadline, &mut asked)
             .await
             .map_err(|e| Error::new(e.to_string()))?
