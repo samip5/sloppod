@@ -356,16 +356,16 @@ const COLUMNS: &str =
     "id, owner, kind, name, config, secret, is_default, created_at, webhook_secret";
 
 /// A client, with the sealed secret it was built from.
-type Built = (Vec<u8>, Arc<GitHubApp>);
+type Built<Client> = (Vec<u8>, Arc<Client>);
 
 pub struct Credentials {
     db: PgPool,
     vault: Vault,
     /// Clients built from GitHub Apps' keys and GitHub tokens, each with the sealed secret it was built from: a secret
     /// given in place on another replica (`replace_secret`) makes this one build it again.
-    github: Mutex<HashMap<Uuid, Built>>,
+    github: Mutex<HashMap<Uuid, Built<GitHubApp>>>,
     /// The Forgejo clients, by credential, as [`Built`] is.
-    forgejo: Mutex<HashMap<Uuid, (Vec<u8>, Arc<Forgejo>)>>,
+    forgejo: Mutex<HashMap<Uuid, Built<Forgejo>>>,
     /// When this replica last started reading each repository token's reach again for a miss, whether or not it
     /// succeeded: a refused token or its forge being down records no `checked_at`, and concurrent misses would each
     /// read it.
