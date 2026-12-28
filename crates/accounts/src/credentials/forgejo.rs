@@ -392,7 +392,7 @@ mod tests {
             .route("/version", get(|| async { Json(json!({"version": "17.0.4+gitea-1.22.0"})) }))
             .route("/user", get(user))
             .route("/user/repos", get(listed))
-            .route("/users/{login}", get(|Path(login): Path<String>| async move { Json(account(&login)) }))
+            .route("/users/{login}", get(|Path(login): Path<String>| async move { Json(account(&login.to_lowercase())) }))
             .route("/repos/{owner}/{name}", get(one))
             .with_state(repos);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
