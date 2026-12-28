@@ -349,10 +349,17 @@ pub async fn issues(
                 return forgejo_link_status(credentials, &owner, repo, number, kind).await;
             }
             let app = credentials.github(&owner).await?;
-            Ok(issue_status(&app.issue_state(repo, number).await?))
+            Ok(Ok(issue_status(&app.issue_state(repo, number).await?)))
         };
         let status = match read.await {
-            Ok(status) => status,
+            Ok(Ok(status)) => {
+                unfollowed_because(db, &owner, kind, &target, None).await?;
+                status
+            }
+            Ok(Err(why)) => {
+                unfollowed_because(db, &owner, kind, &target, Some(&why)).await?;
+                continue;
+            }
             Err(e) => {
                 tracing::debug!(%owner, %target, error = %format!("{e:#}"), "reading a linked issue");
                 continue;
@@ -363,38 +370,64 @@ pub async fn issues(
     Ok(changed)
 }
 
-/// Where an issue or pull request on a Forgejo stands, read with the first of the owner's tokens there that reaches
-/// `repo`, a bot's before a person's: links are the owner's, not a session's, so no grant names one. A Forgejo
-/// doesn't say why an issue was closed, so a closed one is finished.
+/// Records why the owner's links to `target` aren't followed, or that they are again (`None`), where that changed.
+async fn unfollowed_because(
+    db: &PgPool,
+    owner: &str,
+    kind: LinkKind,
+    target: &str,
+    why: Option<&str>,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "update work_links l set unfollowed = $4 from work_items i join work_graphs g on g.id = i.graph_id \
+         where l.item_id = i.id and g.owner = $1 and l.kind = $2 and l.target = $3 \
+         and l.unfollowed is distinct from $4",
+    )
+    .bind(owner)
+    .bind(kind_str(kind))
+    .bind(target)
+    .bind(why)
+    .execute(db)
+    .await
+    .map(|_| ())
+}
+
+/// Where an issue or pull request on a Forgejo stands, read with the first of the owner's bots' tokens there that
+/// reaches `repo`; with none, why it can't be read. A person's token is used only where they chose it, for a session
+/// (ADR 29), and links are the owner's, not a session's. A Forgejo doesn't say why an issue was closed, so a closed
+/// one is finished.
 pub async fn forgejo_link_status(
     credentials: &Credentials,
     owner: &str,
     repo: &str,
     number: u64,
     kind: LinkKind,
-) -> anyhow::Result<LinkStatus> {
+) -> anyhow::Result<Result<LinkStatus, String>> {
     use sloppod_accounts::credentials::{FORGEJO, token_reaches};
     use sloppod_contracts::forge::PullState;
 
-    let mut tokens = credentials.repository_tokens(owner).await?;
-    tokens.retain(|token| token.kind == FORGEJO && token_reaches(token, repo).is_some());
-    tokens.sort_by_key(|token| token.is_persons());
-    let token = tokens
-        .first()
-        .ok_or_else(|| anyhow::anyhow!("no Forgejo token of {owner}'s reaches {repo}"))?;
+    let tokens = credentials.repository_tokens(owner).await?;
+    let Some(token) = tokens.iter().find(|token| {
+        token.kind == FORGEJO && !token.is_persons() && token_reaches(token, repo).is_some()
+    }) else {
+        return Ok(Err(format!(
+            "no bot's token of yours on its Forgejo reaches {repo}, so sloppod doesn't follow it: add one under \
+             Settings, or set its status by hand"
+        )));
+    };
     let forgejo = credentials.forgejo_client(token).await?;
     if kind == LinkKind::PullRequest {
-        return Ok(match forgejo.pull(repo, number).await?.state {
+        return Ok(Ok(match forgejo.pull(repo, number).await?.state {
             PullState::Open => LinkStatus::Open,
             PullState::Merged => LinkStatus::Finished,
             PullState::Closed => LinkStatus::Abandoned,
-        });
+        }));
     }
-    Ok(if forgejo.issue(repo, number).await?.open {
+    Ok(Ok(if forgejo.issue(repo, number).await?.open {
         LinkStatus::Open
     } else {
         LinkStatus::Finished
-    })
+    }))
 }
 
 /// Starts listening for sessions moving ([`SESSION_MOVED`]).
@@ -1325,7 +1358,8 @@ mod tests {
 
     #[sqlx::test(migrator = "sloppod_db::db::MIGRATOR")]
     async fn linked_issues_and_pull_requests_on_a_forgejo_are_polled(db: PgPool) {
-        use sloppod_forgejo::tests::{Fake, FakeIssue, serve};
+        use sloppod_forgejo::Forgejo;
+        use sloppod_forgejo::tests::{Fake, FakeIssue, HOST, LOGIN, TOKEN, serve};
 
         let fake = Fake::with_repo("o/r");
         let issue = |number: u64, open: bool| FakeIssue {
@@ -1348,7 +1382,7 @@ mod tests {
         );
         fake.pull("o/r", merged, |p| (p.open, p.merged) = (false, true));
         fake.pull("o/r", closed, |p| p.open = false);
-        let (_fake, client) = serve(fake).await;
+        let (fake, client) = serve(fake).await;
         let key = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, [7u8; 32]);
         let credentials = Credentials::new(
             db.clone(),
@@ -1356,10 +1390,11 @@ mod tests {
         )
         .await
         .unwrap();
+        // Only the user's own token reaches it at first, which isn't used outside a session (ADR 29).
         credentials
             .add_forgejo_client(
                 "dev",
-                json!({"account": "bot", "repositories": ["git.example.com/o/r"]}),
+                json!({"account": "personal", "repositories": ["git.example.com/o/r"]}),
                 client,
             )
             .await;
@@ -1383,11 +1418,55 @@ mod tests {
             link(&db, id, kind, &target, Role::Completes).await;
             items.push(id);
         }
+        let unfollowed = || async {
+            let mut why: Vec<Option<String>> = Vec::new();
+            for id in &items {
+                why.push(
+                    sqlx::query_scalar("select unfollowed from work_links where item_id = $1")
+                        .bind(id)
+                        .fetch_one(&db)
+                        .await
+                        .unwrap(),
+                );
+            }
+            why
+        };
+        assert_eq!(issues(&db, &credentials, |_, _, _| true).await.unwrap(), 0);
+        assert!(fake.requests().is_empty(), "the person's token wasn't used");
+        let why = unfollowed().await;
+        assert!(why.iter().all(Option::is_some), "{why:?}");
+        assert!(
+            why[0].as_deref().unwrap().contains("no bot's token"),
+            "{why:?}"
+        );
+        let read = crate::items(&db, graph, None).await.unwrap();
+        assert!(
+            read.iter()
+                .flat_map(|i| &i.links)
+                .all(|l| l.unfollowed.is_some()),
+            "shown with the item"
+        );
+
+        // A bot's that reaches it follows them.
+        let bot = Forgejo::with_base(fake.base(), HOST, TOKEN.into(), LOGIN.into()).unwrap();
+        credentials
+            .add_forgejo_client(
+                "dev",
+                json!({"account": "bot", "repositories": ["git.example.com/o/r"]}),
+                bot,
+            )
+            .await;
         assert_eq!(issues(&db, &credentials, |_, _, _| true).await.unwrap(), 3);
         let mut states = Vec::new();
         for id in &items {
             states.push(state(&db, *id).await);
         }
         assert_eq!(states, ["open", "done", "done", "open", "open"]);
+        let why = unfollowed().await;
+        assert_eq!(why[..4], [None, None, None, None]);
+        assert!(
+            why[4].is_some(),
+            "no token of any kind reaches the other host"
+        );
     }
 }
