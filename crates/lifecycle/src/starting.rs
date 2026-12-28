@@ -123,12 +123,12 @@ fn no_default(wanted: &str) -> String {
 
 /// The starting set suggested for a first message (#232): `{repo, repo_from, capabilities, offered}`. It starts from
 /// what's on by default and only ever adds to it: a repository the message names, or failing that the work item it's
-/// for (`item`, as [`with_item`] describes it), which the user's GitHub App or a bot of theirs reaches or the item's graph's autopilot
-/// settings grant with a token, whose `credential` (and `branches`) it then carries; `repo_from` says which. No model
-/// judges it, so it never leaves out what the user wants on almost every session: a missing grant stalls a session
-/// partway, while an extra one costs little in a pod whose outward actions are proposals. `offered` is everything the
-/// user can choose from. When listing the App's repositories fails, it has no repository the App reaches and
-/// `repos_error` says why.
+/// for (`item`, as [`with_item`] describes it), which the user's GitHub App or a bot of theirs reaches or the item's
+/// graph's autopilot settings grant with a token, whose `credential` (and `branches`) it then carries; `repo_from`
+/// says which. No model judges it, so it never leaves out what the user wants on almost every session: a missing
+/// grant stalls a session partway, while an extra one costs little in a pod whose outward actions are proposals.
+/// `offered` is everything the user can choose from. When listing the App's repositories fails, it has no repository
+/// the App reaches and `repos_error` says why.
 pub async fn suggest(
     state: &AppState,
     owner: &str,
