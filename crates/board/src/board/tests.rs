@@ -1317,3 +1317,9 @@ async fn a_merge_into_another_branch_is_not_told(db: PgPool) {
     .unwrap();
     assert!(told_merged(&db, sharing.id).await.is_empty());
 }
+
+/// Building the routes panics on two that conflict.
+#[test]
+fn a_board_is_routed_to_with_or_without_a_host() {
+    let _ = super::routes();
+}
