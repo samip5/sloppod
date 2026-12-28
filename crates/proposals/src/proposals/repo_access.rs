@@ -266,21 +266,24 @@ impl ProposalKind for RepoAccess {
         // Granted meanwhile, say by the user, it keeps the mode it has: one asked for differently is refused.
         let branches = effective_branches(session, repo, payload["branches"].as_str())?;
         let session_id: Uuid = session.session_id.parse().map_err(err)?;
-        if is_hosted(repo) {
+        let message = if is_hosted(repo) {
             let bot = self.bot(&session.owner, payload, repo).await?;
             // Granted meanwhile, it also keeps who it acts as there.
-            if session.writable_repo_for(repo).is_some() {
-                return Ok(json!({"message": repo_granted(repo, session_id, branches)}));
+            if session.writable_repo_for(repo).is_none() {
+                grant_repo_as(&self.db, session, repo, &bot, branches)
+                    .await
+                    .map_err(err)?;
+                repo_granted_as(repo, &bot, session_id, branches)
+            } else {
+                repo_granted(repo, session_id, branches)
             }
-            grant_repo_as(&self.db, session, repo, &bot, branches)
+        } else {
+            grant_repo(&self.db, session, repo, branches)
                 .await
                 .map_err(err)?;
-            return Ok(json!({"message": repo_granted_as(repo, &bot, session_id, branches)}));
-        }
-        grant_repo(&self.db, session, repo, branches)
-            .await
-            .map_err(err)?;
-        Ok(json!({"message": repo_granted(repo, session_id, branches)}))
+            repo_granted(repo, session_id, branches)
+        };
+        Ok(json!({"message": message}))
     }
 }
 
