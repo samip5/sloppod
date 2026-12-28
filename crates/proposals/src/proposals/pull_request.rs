@@ -214,7 +214,14 @@ impl ProposalKind for PullRequest {
     fn proposed_note(&self, payload: &Value) -> Option<String> {
         let base = payload["base"].as_str()?;
         let default = payload["default_branch"].as_str()?;
+        let repo = payload["repo"].as_str().unwrap_or_default();
         (base != default).then(|| {
+            if is_hosted(repo) {
+                return format!(
+                    "It's onto `{base}`, not `{default}`: once open, it isn't set to merge, even if that's asked for. \
+                     Once `{base}` has merged and it's onto `{default}`, propose_merge sets it to merge."
+                );
+            }
             format!(
                 "It's onto `{base}`, not `{default}`: once open, it won't merge by itself until `{base}` has merged \
                  and GitHub has moved it onto `{default}`. Changes that build on each other go through \
