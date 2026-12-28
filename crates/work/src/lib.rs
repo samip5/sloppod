@@ -258,10 +258,13 @@ async fn check_target(
     match kind {
         LinkKind::Issue | LinkKind::PullRequest => {
             let well_formed = target.rsplit_once('#').is_some_and(|(repo, number)| {
-                sloppod_contracts::is_repo_name(repo) && number.parse::<u64>().is_ok_and(|n| n > 0)
+                sloppod_contracts::forge::RepoName::parse(repo).is_some()
+                    && number.parse::<u64>().is_ok_and(|n| n > 0)
             });
             if !well_formed {
-                return invalid("an issue or pull request is named owner/repo#number");
+                return invalid(
+                    "an issue or pull request is named owner/repo#number, or host/owner/repo#number off GitHub",
+                );
             }
         }
         LinkKind::Session | LinkKind::Proposal => {

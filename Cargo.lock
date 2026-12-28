@@ -4683,6 +4683,7 @@ dependencies = [
  "sloppod-base",
  "sloppod-contracts",
  "sloppod-db",
+ "sloppod-forgejo",
  "sloppod-github",
  "sloppod-protocol",
  "sqlx",

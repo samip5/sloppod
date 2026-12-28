@@ -314,7 +314,8 @@ pub async fn proposal_moved(db: &PgPool, proposal: Uuid) {
 }
 
 /// Polls the issues and pull requests open links point at that are `due` (given the owner, the repository and the
-/// number), as the owner's GitHub App, and follows them.
+/// number), as the owner's GitHub App, or on a Forgejo with one of the owner's tokens there that reaches the
+/// repository ([`forgejo_link_status`]), and follows them.
 pub async fn issues(
     db: &PgPool,
     credentials: &Credentials,
@@ -338,25 +339,62 @@ pub async fn issues(
         if !due(&owner, repo, number) {
             continue;
         }
-        let read = async {
-            let app = credentials.github(&owner).await?;
-            app.issue_state(repo, number).await
-        };
-        let issue = match read.await {
-            Ok(issue) => issue,
-            Err(e) => {
-                tracing::debug!(%owner, %target, error = %format!("{e:#}"), "reading a linked issue");
-                continue;
-            }
-        };
         let kind = if kind == "issue" {
             LinkKind::Issue
         } else {
             LinkKind::PullRequest
         };
-        changed += follow(db, &owner, kind, &target, issue_status(&issue)).await?;
+        let read = async {
+            if sloppod_contracts::forge::is_hosted(repo) {
+                return forgejo_link_status(credentials, &owner, repo, number, kind).await;
+            }
+            let app = credentials.github(&owner).await?;
+            Ok(issue_status(&app.issue_state(repo, number).await?))
+        };
+        let status = match read.await {
+            Ok(status) => status,
+            Err(e) => {
+                tracing::debug!(%owner, %target, error = %format!("{e:#}"), "reading a linked issue");
+                continue;
+            }
+        };
+        changed += follow(db, &owner, kind, &target, status).await?;
     }
     Ok(changed)
+}
+
+/// Where an issue or pull request on a Forgejo stands, read with the first of the owner's tokens there that reaches
+/// `repo`, a bot's before a person's: links are the owner's, not a session's, so no grant names one. A Forgejo
+/// doesn't say why an issue was closed, so a closed one is finished.
+pub async fn forgejo_link_status(
+    credentials: &Credentials,
+    owner: &str,
+    repo: &str,
+    number: u64,
+    kind: LinkKind,
+) -> anyhow::Result<LinkStatus> {
+    use sloppod_accounts::credentials::{FORGEJO, token_reaches};
+    use sloppod_contracts::forge::PullState;
+
+    let mut tokens = credentials.repository_tokens(owner).await?;
+    tokens.retain(|token| token.kind == FORGEJO && token_reaches(token, repo).is_some());
+    tokens.sort_by_key(|token| token.is_persons());
+    let token = tokens
+        .first()
+        .ok_or_else(|| anyhow::anyhow!("no Forgejo token of {owner}'s reaches {repo}"))?;
+    let forgejo = credentials.forgejo_client(token).await?;
+    if kind == LinkKind::PullRequest {
+        return Ok(match forgejo.pull(repo, number).await?.state {
+            PullState::Open => LinkStatus::Open,
+            PullState::Merged => LinkStatus::Finished,
+            PullState::Closed => LinkStatus::Abandoned,
+        });
+    }
+    Ok(if forgejo.issue(repo, number).await?.open {
+        LinkStatus::Open
+    } else {
+        LinkStatus::Finished
+    })
 }
 
 /// Starts listening for sessions moving ([`SESSION_MOVED`]).
@@ -1283,5 +1321,64 @@ mod tests {
         assert_eq!(states, ["open", "done", "open", "done", "open"]);
         // What's no longer open isn't asked about again.
         assert_eq!(issues(&db, &credentials, |_, _, _| true).await.unwrap(), 0);
+    }
+
+    #[sqlx::test(migrator = "sloppod_db::db::MIGRATOR")]
+    async fn linked_issues_and_pull_requests_on_a_forgejo_are_polled(db: PgPool) {
+        use sloppod_forgejo::tests::{Fake, FakeIssue, serve};
+
+        let fake = Fake::with_repo("o/r");
+        let issue = |number: u64, open: bool| FakeIssue {
+            number,
+            title: format!("#{number}"),
+            body: String::new(),
+            open,
+            labels: Vec::new(),
+            comments: Vec::new(),
+            is_pull: false,
+        };
+        fake.repo("o/r", |r| {
+            r.issues.insert(1, issue(1, true));
+            r.issues.insert(2, issue(2, false));
+        });
+        fake.branch("o/r", "a", &fake.head("o/r", "main"));
+        let (merged, closed) = (fake.open_pull("o/r", "a", "main"), fake.open_pull("o/r", "a", "main"));
+        fake.pull("o/r", merged, |p| (p.open, p.merged) = (false, true));
+        fake.pull("o/r", closed, |p| p.open = false);
+        let (_fake, client) = serve(fake).await;
+        let key = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, [7u8; 32]);
+        let credentials = Credentials::new(
+            db.clone(),
+            sloppod_base::vault::Vault::from_base64(&key).unwrap(),
+        )
+        .await
+        .unwrap();
+        credentials
+            .add_forgejo_client(
+                "dev",
+                json!({"account": "bot", "repositories": ["git.example.com/o/r"]}),
+                client,
+            )
+            .await;
+        let graph = create_graph(&db, "dev", "g").await.unwrap().id;
+        let mut items = Vec::new();
+        for (target, kind) in [
+            ("git.example.com/o/r#1".to_owned(), LinkKind::Issue),
+            ("git.example.com/o/r#2".to_owned(), LinkKind::Issue),
+            (format!("git.example.com/o/r#{merged}"), LinkKind::PullRequest),
+            (format!("git.example.com/o/r#{closed}"), LinkKind::PullRequest),
+            // No token of the owner's reaches it, so it stays as it is.
+            ("code.example.org/o/r#2".to_owned(), LinkKind::Issue),
+        ] {
+            let id = new_item(&db, graph, &target).await;
+            link(&db, id, kind, &target, Role::Completes).await;
+            items.push(id);
+        }
+        assert_eq!(issues(&db, &credentials, |_, _, _| true).await.unwrap(), 3);
+        let mut states = Vec::new();
+        for id in &items {
+            states.push(state(&db, *id).await);
+        }
+        assert_eq!(states, ["open", "done", "done", "open", "open"]);
     }
 }
