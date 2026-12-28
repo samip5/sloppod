@@ -24,6 +24,8 @@ pub const LOGIN: &str = "Octo";
 
 /// A file's mode and content, by path.
 type Files = BTreeMap<String, (String, Vec<u8>)>;
+/// A file as a commit makes it, its mode and content; none for one it deletes.
+type Changed<'a> = Option<(&'a str, Vec<u8>)>;
 
 #[derive(Debug, Clone)]
 pub struct FakeCommit {
@@ -328,7 +330,7 @@ impl Fake {
         repo: &str,
         parents: &[String],
         message: &str,
-        files: Vec<(&str, Option<(&str, Vec<u8>)>)>,
+        files: Vec<(&str, Changed<'_>)>,
     ) -> String {
         self.data(|data| {
             let at = data.next();
