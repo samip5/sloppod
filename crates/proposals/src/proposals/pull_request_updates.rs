@@ -365,7 +365,8 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let api = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, router).await });
-        let app = crate::github::GitHubApp::for_user_with_api(&api, "token".into(), "octo".into()).unwrap();
+        let app = crate::github::GitHubApp::for_user_with_api(&api, "token".into(), "octo".into())
+            .unwrap();
         (fake, crate::proposals::Acting::GitHub(Arc::new(app)))
     }
 

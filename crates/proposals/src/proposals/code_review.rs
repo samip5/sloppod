@@ -198,14 +198,11 @@ impl ProposalKind for CodeReview {
             None => app.default_branch(repo).await?,
         };
         let base = super::current_base(app, session, repo, base).await?;
-        let comparison = app
-            .compare(repo, &base, head)
-            .await?
-            .ok_or_else(|| {
-                Error::new(format!(
-                    "`{head}` or `{base}` isn't on {repo}; push your branch first"
-                ))
-            })?;
+        let comparison = app.compare(repo, &base, head).await?.ok_or_else(|| {
+            Error::new(format!(
+                "`{head}` or `{base}` isn't on {repo}; push your branch first"
+            ))
+        })?;
         if comparison.ahead_by == 0 {
             return Err(Error::new(format!(
                 "`{head}` has no commits on `{base}`; push your work first"

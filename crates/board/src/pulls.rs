@@ -13,9 +13,7 @@ use anyhow::Context;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sloppod_contracts::forge::{
-    CheckState, Forge, PullState, PullStatus, ReviewState, is_hosted,
-};
+use sloppod_contracts::forge::{CheckState, Forge, PullState, PullStatus, ReviewState, is_hosted};
 use std::sync::Arc;
 use tracing::Instrument;
 use uuid::Uuid;
@@ -1268,7 +1266,10 @@ mod tests {
         let now = observe(None, &as_github_answers(&status, 2));
         assert_eq!(now.state, "OPEN");
         assert_eq!(now.mergeable, "CONFLICTING");
-        assert_eq!((now.checks.as_str(), now.checked.as_str()), ("FAILURE", "abc"));
+        assert_eq!(
+            (now.checks.as_str(), now.checked.as_str()),
+            ("FAILURE", "abc")
+        );
         assert_eq!(now.failing, ["ci/test"]);
         assert_eq!(now.feedback, 4);
         assert_eq!(now.review, "CHANGES_REQUESTED");
@@ -1281,7 +1282,10 @@ mod tests {
         let later = observe(Some(&now), &as_github_answers(&status, 2));
         assert_eq!(later.state, "MERGED");
         assert_eq!(later.checks, "FAILURE");
-        assert_eq!(later.mergeable, "CONFLICTING", "unknown keeps what was known");
+        assert_eq!(
+            later.mergeable, "CONFLICTING",
+            "unknown keeps what was known"
+        );
         // Without checks there's nothing settled to say.
         status.checks.clear();
         assert_eq!(observe(None, &as_github_answers(&status, 0)).checks, "");

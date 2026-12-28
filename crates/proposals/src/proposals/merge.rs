@@ -190,7 +190,12 @@ const SETTLING: Settling = Settling {
 /// session's own branches, [`crate::github::names::is_guarded_branch`]). A Forgejo merges whatever the head is when the
 /// checks pass, not the commit that was reviewed (ADR 40), and the guard calls a merge off before each push it lets
 /// through; a push it doesn't see, such as a bot's to its own branch, would be merged unreviewed.
-fn held_by_sloppod(app: &Acting, session: &SessionContext, repo: &str, payload: &Value) -> Result<()> {
+fn held_by_sloppod(
+    app: &Acting,
+    session: &SessionContext,
+    repo: &str,
+    payload: &Value,
+) -> Result<()> {
     let head = payload["head"].as_str().unwrap_or_default();
     if app.is_github() || !watches_head(session, repo, head) {
         return Ok(());
@@ -926,7 +931,8 @@ index 1111111..2222222 100644
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let api = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, router).await });
-        let app = crate::github::GitHubApp::for_user_with_api(&api, "token".into(), "octo".into()).unwrap();
+        let app = crate::github::GitHubApp::for_user_with_api(&api, "token".into(), "octo".into())
+            .unwrap();
         (fake, Acting::GitHub(Arc::new(app)))
     }
 

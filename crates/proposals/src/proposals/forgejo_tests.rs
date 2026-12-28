@@ -125,7 +125,10 @@ async fn a_pull_request_is_proposed_and_opened_on_a_forgejo(db: PgPool) {
         format!("https://git.example.com/o/r/pulls/{number}")
     );
     server.pull("o/r", number, |pull| {
-        assert_eq!((pull.title.as_str(), pull.head.as_str()), ("Change it", OWN));
+        assert_eq!(
+            (pull.title.as_str(), pull.head.as_str()),
+            ("Change it", OWN)
+        );
         assert!(pull.scheduled.is_none());
     });
     // Carried out again, after a restart, it opens nothing new.
@@ -148,7 +151,11 @@ async fn a_pull_request_with_nothing_to_propose_or_onto_a_missing_branch_is_refu
         .prepare(&session, json!({"title": "Change it", "body": ""}))
         .await
         .unwrap_err();
-    assert!(empty.0.contains("has no commits that aren't on `main`"), "{}", empty.0);
+    assert!(
+        empty.0.contains("has no commits that aren't on `main`"),
+        "{}",
+        empty.0
+    );
 }
 
 #[sqlx::test(migrator = "crate::db::MIGRATOR")]
@@ -159,7 +166,10 @@ async fn a_pull_request_opened_to_merge_itself_has_its_merge_scheduled(db: PgPoo
     let (server, credentials, session) = connected(db, server).await;
     let kind = PullRequest::new(credentials, Arc::new(LocalPushes::default()));
     let mut payload = kind
-        .prepare(&session, json!({"title": "Change it", "body": "", "auto_merge": true}))
+        .prepare(
+            &session,
+            json!({"title": "Change it", "body": "", "auto_merge": true}),
+        )
         .await
         .unwrap();
     assert_eq!(payload["auto_merge"], true);
@@ -176,7 +186,10 @@ async fn a_pull_request_opened_to_merge_itself_has_its_merge_scheduled(db: PgPoo
     let opened = kind.execute(&session, Uuid::nil(), &payload).await.unwrap();
     assert_eq!(opened["auto_merge"], false);
     assert!(
-        opened["message"].as_str().unwrap().contains("propose_merge"),
+        opened["message"]
+            .as_str()
+            .unwrap()
+            .contains("propose_merge"),
         "{opened}"
     );
     let number = opened["number"].as_u64().unwrap();
@@ -193,7 +206,10 @@ async fn a_merge_scheduled_while_a_push_was_let_through_is_cancelled(db: PgPool)
     let (server, credentials, session) = connected(db, server).await;
     let kind = PullRequest::new(credentials.clone(), Arc::new(PushedMeanwhile));
     let payload = kind
-        .prepare(&session, json!({"title": "Change it", "body": "", "auto_merge": true}))
+        .prepare(
+            &session,
+            json!({"title": "Change it", "body": "", "auto_merge": true}),
+        )
         .await
         .unwrap();
     let opened = kind.execute(&session, Uuid::nil(), &payload).await.unwrap();
@@ -233,7 +249,8 @@ async fn a_merge_scheduled_while_a_push_was_let_through_is_cancelled(db: PgPool)
     .await
     .unwrap();
     assert!(matches!(held, Held::Unsettled(_)), "{held:?}");
-    let merge = json!({"repo": REPO, "number": number, "head": OWN, "head_sha": head, "base": "main"});
+    let merge =
+        json!({"repo": REPO, "number": number, "head": OWN, "head_sha": head, "base": "main"});
     let failed = set_to_merge(&Acting::Forgejo(forgejo), &PushedMeanwhile, &merge, QUICK)
         .await
         .unwrap_err();
@@ -266,7 +283,10 @@ async fn a_pull_request_is_set_to_merge_on_a_forgejo_only_from_the_sessions_own_
         .await
         .unwrap();
     assert_eq!(payload["head"], OWN);
-    assert_eq!(payload["url"], format!("https://git.example.com/o/r/pulls/{own}"));
+    assert_eq!(
+        payload["url"],
+        format!("https://git.example.com/o/r/pulls/{own}")
+    );
     let set = kind.execute(&session, Uuid::nil(), &payload).await.unwrap();
     assert_eq!(set["auto_merge"], true, "{set}");
     assert_eq!(set["watch_head"], false);
@@ -313,7 +333,9 @@ async fn a_stack_is_refused_on_a_forgejo_when_its_proposed(db: PgPool) {
         .await
         .unwrap_err();
     assert!(
-        refused.0.contains("is on a Forgejo, which has no stacks of pull requests"),
+        refused
+            .0
+            .contains("is on a Forgejo, which has no stacks of pull requests"),
         "{}",
         refused.0
     );
@@ -328,7 +350,10 @@ async fn a_pull_request_whose_base_is_gone_is_held_for_its_author(db: PgPool) {
     let (server, credentials, session) = connected(db, server).await;
     let kind = PullRequest::new(credentials, Arc::new(LocalPushes::default()));
     let payload = kind
-        .prepare(&session, json!({"title": "Change it", "body": "", "base": "feature"}))
+        .prepare(
+            &session,
+            json!({"title": "Change it", "body": "", "base": "feature"}),
+        )
         .await
         .unwrap();
     assert!(kind.follow(&session, &payload).await.unwrap().is_none());
@@ -400,7 +425,10 @@ async fn issues_and_pull_requests_are_updated_on_a_forgejo(db: PgPool) {
             .prepare(&session, json!({"issues": [{"title": "Bug", "body": ""}]}))
             .await
             .unwrap();
-        let filed = kind.execute(&session, Uuid::now_v7(), &payload).await.unwrap();
+        let filed = kind
+            .execute(&session, Uuid::now_v7(), &payload)
+            .await
+            .unwrap();
         filed["issues"][0]["number"].as_u64().unwrap()
     };
 
@@ -414,7 +442,9 @@ async fn issues_and_pull_requests_are_updated_on_a_forgejo(db: PgPool) {
         .unwrap();
     let detail = kind.detail(&session, &payload).await.unwrap();
     assert_eq!(detail["current"][0]["title"], "Bug");
-    kind.execute(&session, Uuid::now_v7(), &payload).await.unwrap();
+    kind.execute(&session, Uuid::now_v7(), &payload)
+        .await
+        .unwrap();
     server.repo("o/r", |r| {
         let issue = &r.issues[&issue];
         assert!(!issue.open);
@@ -432,16 +462,25 @@ async fn issues_and_pull_requests_are_updated_on_a_forgejo(db: PgPool) {
         .unwrap();
     let detail = kind.detail(&session, &payload).await.unwrap();
     assert_eq!(detail["current"][0]["title"], "Draft");
-    kind.execute(&session, Uuid::now_v7(), &payload).await.unwrap();
+    kind.execute(&session, Uuid::now_v7(), &payload)
+        .await
+        .unwrap();
     assert_eq!(server.pull("o/r", pull, |p| p.title.clone()), "Better");
     let comments = server.repo("o/r", |r| r.issues[&pull].comments.clone());
     assert!(comments[0].starts_with("Ready."), "{comments:?}");
     // An issue's number isn't a pull request's.
     let payload = kind
-        .prepare(&session, json!({"updates": [{"number": issue, "comment": "Hi"}]}))
+        .prepare(
+            &session,
+            json!({"updates": [{"number": issue, "comment": "Hi"}]}),
+        )
         .await
         .unwrap();
-    assert!(kind.execute(&session, Uuid::now_v7(), &payload).await.is_err());
+    assert!(
+        kind.execute(&session, Uuid::now_v7(), &payload)
+            .await
+            .is_err()
+    );
 }
 
 #[test]

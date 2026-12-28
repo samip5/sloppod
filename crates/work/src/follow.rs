@@ -1342,7 +1342,10 @@ mod tests {
             r.issues.insert(2, issue(2, false));
         });
         fake.branch("o/r", "a", &fake.head("o/r", "main"));
-        let (merged, closed) = (fake.open_pull("o/r", "a", "main"), fake.open_pull("o/r", "a", "main"));
+        let (merged, closed) = (
+            fake.open_pull("o/r", "a", "main"),
+            fake.open_pull("o/r", "a", "main"),
+        );
         fake.pull("o/r", merged, |p| (p.open, p.merged) = (false, true));
         fake.pull("o/r", closed, |p| p.open = false);
         let (_fake, client) = serve(fake).await;
@@ -1365,8 +1368,14 @@ mod tests {
         for (target, kind) in [
             ("git.example.com/o/r#1".to_owned(), LinkKind::Issue),
             ("git.example.com/o/r#2".to_owned(), LinkKind::Issue),
-            (format!("git.example.com/o/r#{merged}"), LinkKind::PullRequest),
-            (format!("git.example.com/o/r#{closed}"), LinkKind::PullRequest),
+            (
+                format!("git.example.com/o/r#{merged}"),
+                LinkKind::PullRequest,
+            ),
+            (
+                format!("git.example.com/o/r#{closed}"),
+                LinkKind::PullRequest,
+            ),
             // No token of the owner's reaches it, so it stays as it is.
             ("code.example.org/o/r#2".to_owned(), LinkKind::Issue),
         ] {

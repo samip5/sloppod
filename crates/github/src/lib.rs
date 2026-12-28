@@ -239,9 +239,8 @@ pub async fn hold_merge(
             .pushed_since(repo, &names, since, Duration::ZERO)
             .await
         {
-            Ok(pushed) => pushed.map(|branch| {
-                format!("`{branch}` was pushed to while it was being set to merge")
-            }),
+            Ok(pushed) => pushed
+                .map(|branch| format!("`{branch}` was pushed to while it was being set to merge")),
             Err(e) => Some(format!("its pushes couldn't be checked ({e})")),
         },
         Err(e) => Some(format!("its branches couldn't be checked ({e})")),
@@ -251,7 +250,9 @@ pub async fn hold_merge(
     };
     match disarm.await {
         Ok(()) => Ok(Held::Unsettled(doubt)),
-        Err(e) => bail!("{doubt}, and auto-merge couldn't be turned off again ({e}): turn it off by hand"),
+        Err(e) => {
+            bail!("{doubt}, and auto-merge couldn't be turned off again ({e}): turn it off by hand")
+        }
     }
 }
 

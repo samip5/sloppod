@@ -103,7 +103,12 @@ impl Acting {
     }
 
     /// The files that conflict when `base` is merged into the commit `head`.
-    pub async fn conflicts(&self, repo: &str, base: &str, head: &str) -> anyhow::Result<Vec<String>> {
+    pub async fn conflicts(
+        &self,
+        repo: &str,
+        base: &str,
+        head: &str,
+    ) -> anyhow::Result<Vec<String>> {
         match self {
             Acting::GitHub(app) => app.conflicts(repo, base, head).await,
             Acting::Forgejo(forgejo) => forgejo.conflicts(repo, base, head).await,
@@ -119,7 +124,12 @@ impl Acting {
     }
 
     /// The open pull request from `head` onto `base`, if there is one, as [`Acting::create_pull`] gives one.
-    pub async fn open_pull(&self, repo: &str, head: &str, base: &str) -> anyhow::Result<Option<Value>> {
+    pub async fn open_pull(
+        &self,
+        repo: &str,
+        head: &str,
+        base: &str,
+    ) -> anyhow::Result<Option<Value>> {
         match self {
             Acting::GitHub(app) => app.open_pull(repo, head, base).await,
             Acting::Forgejo(forgejo) => Ok(forgejo
@@ -162,7 +172,11 @@ impl Acting {
     }
 
     /// Issues, not pull requests, updated since `since`, each as `{url, number, body}`.
-    pub async fn issues_since(&self, repo: &str, since: DateTime<Utc>) -> anyhow::Result<Vec<Value>> {
+    pub async fn issues_since(
+        &self,
+        repo: &str,
+        since: DateTime<Utc>,
+    ) -> anyhow::Result<Vec<Value>> {
         match self {
             Acting::GitHub(app) => app.issues_since(repo, since).await,
             Acting::Forgejo(forgejo) => Ok(forgejo
@@ -286,7 +300,9 @@ impl Acting {
         pull: &Value,
         change: &PullChange,
     ) -> anyhow::Result<()> {
-        let number = pull["number"].as_u64().context("a pull request without its number")?;
+        let number = pull["number"]
+            .as_u64()
+            .context("a pull request without its number")?;
         match self {
             Acting::GitHub(app) => {
                 if change.open == Some(true) {

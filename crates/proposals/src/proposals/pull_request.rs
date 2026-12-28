@@ -622,11 +622,16 @@ async fn pin_layers(
     for head in heads {
         let comparison = match app {
             Acting::GitHub(app) => app.compare(repo, onto, head).await.map_err(err)?,
-            Acting::Forgejo(_) => app.forge().compare(repo, onto, head).await?.ok_or_else(|| {
-                Error::new(format!(
-                    "`{head}` or `{onto}` isn't on {repo}; push it first"
-                ))
-            })?,
+            Acting::Forgejo(_) => {
+                app.forge()
+                    .compare(repo, onto, head)
+                    .await?
+                    .ok_or_else(|| {
+                        Error::new(format!(
+                            "`{head}` or `{onto}` isn't on {repo}; push it first"
+                        ))
+                    })?
+            }
         };
         if comparison.ahead_by == 0 {
             return Ok(Err(Unpinned::Empty {
