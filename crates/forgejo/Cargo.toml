@@ -13,11 +13,14 @@ test-util = ["dep:axum"]
 
 [dependencies]
 sloppod-contracts.workspace = true
+sloppod-github.workspace = true
 sloppod-protocol.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 axum = { workspace = true, optional = true }
+base64.workspace = true
 chrono.workspace = true
+diffy.workspace = true
 futures.workspace = true
 percent-encoding.workspace = true
 reqwest.workspace = true
