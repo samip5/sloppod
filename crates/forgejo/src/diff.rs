@@ -219,9 +219,9 @@ impl Forgejo {
                     let sizes =
                         [&change.old, &change.new].map(|e| e.as_ref().map_or(0, |e| e.size));
                     if sizes.iter().any(|size| *size > MAX_FILE) {
-                        Some("the file is too big to show")
+                        Some(LeftOut::File)
                     } else if files == MAX_READ || bytes + sizes[0] + sizes[1] > MAX_CONTENT {
-                        Some("the whole change is too big to show")
+                        Some(LeftOut::Change)
                     } else {
                         files += 1;
                         bytes += sizes[0] + sizes[1];
@@ -233,7 +233,7 @@ impl Forgejo {
         }
         let read: Vec<(Section, Shown)> = futures::stream::iter(planned)
             .map(
-                |(section, left_out): (Section, Option<&'static str>)| async move {
+                |(section, left_out)| async move {
                     let shown = match (&section, left_out) {
                         (Section::Renamed { .. }, _) => Shown::Content(Vec::new(), Vec::new()),
                         (_, Some(why)) => Shown::LeftOut(why),
@@ -255,7 +255,7 @@ impl Forgejo {
                                     side(change.new.clone())
                                 )? {
                                     (Some(old), Some(new)) => Shown::Content(old, new),
-                                    _ => Shown::LeftOut("the file is too big to show"),
+                                    _ => Shown::LeftOut(LeftOut::File),
                                 }
                             }
                         }
@@ -401,9 +401,25 @@ enum Section {
     },
 }
 
+/// Why a file's change isn't in a diff.
+#[derive(Clone, Copy)]
+enum LeftOut {
+    File,
+    Change,
+}
+
+impl LeftOut {
+    fn why(self) -> &'static str {
+        match self {
+            LeftOut::File => "the file is too big to show",
+            LeftOut::Change => "the whole change is too big to show",
+        }
+    }
+}
+
 enum Shown {
     Content(Vec<u8>, Vec<u8>),
-    LeftOut(&'static str),
+    LeftOut(LeftOut),
 }
 
 /// The parts of a diff that changes make, in order of path: a file gone and a new one with its content are one renamed,
@@ -518,7 +534,8 @@ impl Section {
                 line(format!("+++ {new_name}"));
                 line("@@ -0,0 +0,0 @@".to_owned());
                 line(format!(
-                    "\\ This file's change is left out: {why} ({} bytes, blob {old_sha}, to {} bytes, blob {new_sha})",
+                    "\\ This file's change is left out: {} ({} bytes, blob {old_sha}, to {} bytes, blob {new_sha})",
+                    why.why(),
                     size(old),
                     size(new)
                 ));

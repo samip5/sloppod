@@ -107,9 +107,16 @@ impl Forgejo {
             timeout,
             ..Ask::default()
         };
-        // Asked for first, since a missing commit to leave out is only a server error below.
-        let path = self.repo_path(repo, &format!("/git/commits/{commit}"))?;
-        let found = self.ask(Method::GET, &path, ask(&BARE)).await?;
+        // Asked for on its own, since a missing commit to leave out is only a server error in the other answer; and at
+        // the same time, since the authorizer has no time for one after the other.
+        let commit_path = self.repo_path(repo, &format!("/git/commits/{commit}"))?;
+        let mut query = vec![("sha", ancestor), ("not", commit), ("limit", "1")];
+        query.extend(BARE);
+        let beyond_path = self.repo_path(repo, "/commits")?;
+        let (found, answer) = tokio::try_join!(
+            self.ask(Method::GET, &commit_path, ask(&BARE)),
+            self.ask(Method::GET, &beyond_path, ask(&query))
+        )?;
         if found.is_missing() {
             return Ok(None);
         }
@@ -120,10 +127,6 @@ impl Forgejo {
         if ancestor.eq_ignore_ascii_case(commit) {
             return Ok(Some(true));
         }
-        let mut query = vec![("sha", ancestor), ("not", commit), ("limit", "1")];
-        query.extend(BARE);
-        let path = self.repo_path(repo, "/commits")?;
-        let answer = self.ask(Method::GET, &path, ask(&query)).await?;
         if answer.is_missing() {
             return Ok(None);
         }
