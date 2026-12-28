@@ -10327,7 +10327,9 @@ test("a repository's board shows its sessions with their items, branches, pull r
   await expect(page).toHaveURL(/\/repos\/immich-app\/static-pages$/);
   await expect(page.getByTestId('board-session').filter({ hasText: title })).toBeVisible();
 
-  // Its work leaves the board once the session ends.
+  // Its work leaves the board once the session ends: settled where its turn stops to ask, since a turn still going would
+  // unsettle it.
+  await expect.poll(async () => (await (await page.request.get(`/api/v1/sessions/${session.id}`)).json()).phase).toBe('waiting');
   await page.request.post(`/_mock/settle?session=${session.id}`);
   await page.reload();
   await expect(page.getByTestId('board-sessions')).toBeVisible();
