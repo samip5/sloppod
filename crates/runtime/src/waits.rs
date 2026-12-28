@@ -95,12 +95,12 @@ pub fn tools(role: &SessionRole) -> Vec<Value> {
                     "events": {
                         "type": "array",
                         "maxItems": EVENTS_LIMIT,
-                        "description": "GitHub webhook events that also end the wait, the first one to arrive",
+                        "description": "GitHub or Forgejo webhook events that also end the wait, the first one to arrive",
                         "items": {
                             "type": "object",
                             "properties": {
                                 "event": {"type": "string", "description": "The webhook event's name, e.g. pull_request, workflow_run, issue_comment, issues, release"},
-                                "repo": {"type": "string", "description": "owner/name"},
+                                "repo": {"type": "string", "description": "owner/name, or host/owner/name on a Forgejo"},
                                 "filter": {"type": "string", "description": "A CEL expression on `payload` (and `event`) that has to be true"},
                             },
                             "required": ["event", "repo"],
@@ -128,7 +128,7 @@ pub fn tools(role: &SessionRole) -> Vec<Value> {
                         "type": "object",
                         "description": "A pull request whose checks also end the wait",
                         "properties": {
-                            "repo": {"type": "string", "description": "owner/name"},
+                            "repo": {"type": "string", "description": "owner/name, or host/owner/name on a Forgejo"},
                             "number": {"type": "integer"},
                             "checks": {"type": "string", "enum": ["done", "failed"]},
                         },
