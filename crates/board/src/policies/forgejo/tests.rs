@@ -1135,6 +1135,7 @@ async fn a_stored_token_goes_only_to_its_own_host_and_calls_off_merges(db: sqlx:
     server.branch("o/r", "sloppod/s", &old);
     let new = server.commit("o/r", "sloppod/s", "more", &[("a", Some("2"))]);
     server.branch("o/r", "renovate/x", &new);
+    let unrelated = server.commit("o/r", "elsewhere", "another start", &[("b", Some("1"))]);
     let number = server.open_pull("o/r", "sloppod/s", "main");
     server.pull("o/r", number, |pull| pull.scheduled = Some(json!({})));
     let (server, client) = serve(server).await;
@@ -1193,10 +1194,13 @@ async fn a_stored_token_goes_only_to_its_own_host_and_calls_off_merges(db: sqlx:
     assert!(server.pull("o/r", number, |pull| pull.scheduled.is_none()));
     assert_eq!(decide(&policy, &session, &push(&update)).await, git);
 
-    // A granted branch moved back to where it was, which only the Forgejo knows is no fast-forward, and forward.
-    let back = push(&[("refs/heads/renovate/x", &new, &old)]);
-    let got = decide(&policy, &session, &back).await;
-    assert!(refused(&got, "isn't a fast-forward"), "{got:?}");
+    // A granted branch moved back to where it was, or to a history that shares nothing with its own (which a Forgejo's
+    // comparison counts no commits for, as it does an ancestor), and forward.
+    for elsewhere in [&old, &unrelated] {
+        let away = push(&[("refs/heads/renovate/x", &new, elsewhere)]);
+        let got = decide(&policy, &session, &away).await;
+        assert!(refused(&got, "isn't a fast-forward"), "{got:?}");
+    }
     let forward = push(&[("refs/heads/renovate/x", &old, &new)]);
     assert_eq!(decide(&policy, &session, &forward).await, git);
 }
