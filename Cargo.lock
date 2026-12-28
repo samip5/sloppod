@@ -4447,6 +4447,7 @@ dependencies = [
  "sloppod-board",
  "sloppod-contracts",
  "sloppod-db",
+ "sloppod-forgejo",
  "sloppod-github",
  "sloppod-lifecycle",
  "sloppod-observe",
