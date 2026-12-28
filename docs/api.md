@@ -569,6 +569,7 @@ It's added with `config: {url, account, login?, repositories?}`:
   For any other token they're left out, and both are read from the Forgejo.
 
 The config kept is `{host, account, login, user_id, version, repositories, writable, more_repositories, listed, checked_at}`: `repositories` and `writable`, those it can push to, are whole names, and `listed` says the user named them.
+`writable` is an upper bound, as for a `github-user` token: Forgejo may report what the account can do rather than what the token's permissions let it, so a push can still be refused there.
 It's read again when a `github-user` token is, and as it is: with `listed`, the named repositories are checked again, and no others are found.
 `POST /credentials/{id}/refresh` takes `repositories` to name others for the same token, after one was renamed, say; empty, they're read from the Forgejo.
 What `account` says can't be changed, since grants were made by it: delete the credential and add it again.

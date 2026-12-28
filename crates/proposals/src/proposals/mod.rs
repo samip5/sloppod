@@ -21,7 +21,8 @@ use opentelemetry::KeyValue;
 use serde_json::{Value, json};
 use sloppod_contracts::forge::{Forge, is_hosted};
 use sloppod_contracts::{
-    BOT_ACCOUNT, Error, Followed, PERSONAL_ACCOUNT, ProposalKind, Repinned, RepoGrant, Result, SessionContext, operation,
+    BOT_ACCOUNT, Error, Followed, PERSONAL_ACCOUNT, ProposalKind, Repinned, RepoGrant, Result,
+    SessionContext, operation,
 };
 use sloppod_protocol::api::{Proposal, ProposalStatus, ReviewPolicy};
 use tracing::Instrument;

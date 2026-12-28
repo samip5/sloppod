@@ -109,7 +109,8 @@ pub(super) fn could_reach(row: &CredentialRow, wanted: &str) -> bool {
 }
 
 /// The repository a bot's `forgejo` token can push to that's `wanted`: what a session uses unless told otherwise
-/// (ADR 40). Never one through a person's token, which is always asked for (ADR 29).
+/// (ADR 40). Never one through a person's token, which is always asked for (ADR 29). An upper bound: the Forgejo may
+/// report what the account can do rather than the token, and then refuses the push itself.
 pub fn bot_pushes(row: &CredentialRow, wanted: &str) -> Option<String> {
     if !is_bots(row) {
         return None;
@@ -364,7 +365,10 @@ mod tests {
                 Some((login, false)) => Json(account(&login)).into_response(),
             }
         }
-        async fn listed(State(repos): State<Repos>, headers: HeaderMap) -> axum::response::Response {
+        async fn listed(
+            State(repos): State<Repos>,
+            headers: HeaderMap,
+        ) -> axum::response::Response {
             match caller(&headers) {
                 Some((_, false)) => {
                     let repos = repos.lock().unwrap();
@@ -383,16 +387,29 @@ mod tests {
                 return StatusCode::UNAUTHORIZED.into_response();
             }
             let wanted = format!("{owner}/{name}");
-            match repos.lock().unwrap().iter().find(|(n, _)| same_repo(n, &wanted)) {
+            match repos
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|(n, _)| same_repo(n, &wanted))
+            {
                 Some((name, push)) => Json(shown(name, *push)).into_response(),
                 None => StatusCode::NOT_FOUND.into_response(),
             }
         }
         let api = Router::new()
-            .route("/version", get(|| async { Json(json!({"version": "17.0.4+gitea-1.22.0"})) }))
+            .route(
+                "/version",
+                get(|| async { Json(json!({"version": "17.0.4+gitea-1.22.0"})) }),
+            )
             .route("/user", get(user))
             .route("/user/repos", get(listed))
-            .route("/users/{login}", get(|Path(login): Path<String>| async move { Json(account(&login.to_lowercase())) }))
+            .route(
+                "/users/{login}",
+                get(
+                    |Path(login): Path<String>| async move { Json(account(&login.to_lowercase())) },
+                ),
+            )
             .route("/repos/{owner}/{name}", get(one))
             .with_state(repos);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -418,7 +435,12 @@ mod tests {
         }
     }
 
-    async fn add(credentials: &Credentials, name: &str, config: Value, secret: &str) -> CredentialRow {
+    async fn add(
+        credentials: &Credentials,
+        name: &str,
+        config: Value,
+        secret: &str,
+    ) -> CredentialRow {
         credentials
             .create("dev", new(name, config, secret))
             .await
@@ -481,9 +503,18 @@ mod tests {
             named(json!("o/r, git.example.com/O/R some_one/x")).unwrap(),
             ["git.example.com/o/r", "git.example.com/some_one/x"]
         );
-        assert_eq!(named(json!(["Git.Example.com/o/r"])).unwrap(), ["git.example.com/o/r"]);
+        assert_eq!(
+            named(json!(["Git.Example.com/o/r"])).unwrap(),
+            ["git.example.com/o/r"]
+        );
         assert!(named(json!([])).unwrap().is_empty());
-        for refused in ["git.other.com/o/r", "github.com/o/r", "r", "o/r/pulls", "https://git.example.com/o/r"] {
+        for refused in [
+            "git.other.com/o/r",
+            "github.com/o/r",
+            "r",
+            "o/r/pulls",
+            "https://git.example.com/o/r",
+        ] {
             assert!(named(json!([refused])).is_err(), "{refused}");
         }
     }
@@ -499,7 +530,13 @@ mod tests {
         )
         .await;
         let mut config = bot.config.clone();
-        assert!(config.as_object_mut().unwrap().remove("checked_at").is_some());
+        assert!(
+            config
+                .as_object_mut()
+                .unwrap()
+                .remove("checked_at")
+                .is_some()
+        );
         assert_eq!(
             config,
             json!({
@@ -523,18 +560,46 @@ mod tests {
         for (config, secret, why) in [
             (json!({"account": "bot"}), "helper-all", "address"),
             (json!({"host": HOST}), "helper-all", "whose account"),
-            (json!({"host": HOST, "account": "mine"}), "helper-all", "whose account"),
-            (json!({"url": "https://github.com", "account": "bot"}), "helper-all", "not GitHub's"),
-            (json!({"url": "http://git.example.com", "account": "bot"}), "helper-all", "over https"),
+            (
+                json!({"host": HOST, "account": "mine"}),
+                "helper-all",
+                "whose account",
+            ),
+            (
+                json!({"url": "https://github.com", "account": "bot"}),
+                "helper-all",
+                "not GitHub's",
+            ),
+            (
+                json!({"url": "http://git.example.com", "account": "bot"}),
+                "helper-all",
+                "over https",
+            ),
             (
                 json!({"url": "https://git.example.com", "host": "git.other.com", "account": "bot"}),
                 "helper-all",
                 "one of them",
             ),
-            (json!({"host": HOST, "account": "bot"}), "helper all", "paste the token alone"),
-            (json!({"host": HOST, "account": "bot"}), "nobody-all", "refused the token"),
-            (json!({"host": HOST, "account": "bot"}), "helper-limited", "chosen repositories"),
-            (json!({"host": HOST, "account": "bot", "repositories": ["o/r"]}), "helper-limited", "`login`"),
+            (
+                json!({"host": HOST, "account": "bot"}),
+                "helper all",
+                "paste the token alone",
+            ),
+            (
+                json!({"host": HOST, "account": "bot"}),
+                "nobody-all",
+                "refused the token",
+            ),
+            (
+                json!({"host": HOST, "account": "bot"}),
+                "helper-limited",
+                "chosen repositories",
+            ),
+            (
+                json!({"host": HOST, "account": "bot", "repositories": ["o/r"]}),
+                "helper-limited",
+                "`login`",
+            ),
             (
                 json!({"host": HOST, "account": "bot", "login": "helper", "repositories": ["o/gone"]}),
                 "helper-limited",
@@ -553,29 +618,75 @@ mod tests {
     #[sqlx::test(migrator = "sloppod_db::db::MIGRATOR")]
     async fn a_token_is_used_only_on_its_own_host_and_a_persons_only_when_named(db: PgPool) {
         let (credentials, _) = world(&db, &[("o/r", true), ("o/read", false)]).await;
-        let mine = add(&credentials, "mine", json!({"host": HOST, "account": "personal"}), "ada-all").await;
+        let mine = add(
+            &credentials,
+            "mine",
+            json!({"host": HOST, "account": "personal"}),
+            "ada-all",
+        )
+        .await;
         let on = |repo: &str| format!("{HOST}/{repo}");
         // Hers reaches it, and still nothing is picked for a session that names no token.
         assert_eq!(token_reaches(&mine, &on("O/R")), Some(on("o/r")));
         assert!(bot_pushes(&mine, &on("o/r")).is_none());
-        assert!(credentials.bot_pushing("dev", &on("o/r")).await.unwrap().is_none());
+        assert!(
+            credentials
+                .bot_pushing("dev", &on("o/r"))
+                .await
+                .unwrap()
+                .is_none()
+        );
         assert!(credentials.bot_repos("dev").await.unwrap().is_empty());
 
-        let bot = add(&credentials, "bot", json!({"host": HOST, "account": "bot"}), "helper-all").await;
-        let (picked, repo) = credentials.bot_pushing("dev", &on("O/R")).await.unwrap().unwrap();
+        let bot = add(
+            &credentials,
+            "bot",
+            json!({"host": HOST, "account": "bot"}),
+            "helper-all",
+        )
+        .await;
+        let (picked, repo) = credentials
+            .bot_pushing("dev", &on("O/R"))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!((picked.id, repo), (bot.id, on("o/r")));
         assert_eq!(credentials.bot_repos("dev").await.unwrap(), [on("o/r")]);
-        assert!(credentials.bot_pushing("dev", &on("o/read")).await.unwrap().is_none());
-        assert!(credentials.bot_pushing("other", &on("o/r")).await.unwrap().is_none());
+        assert!(
+            credentials
+                .bot_pushing("dev", &on("o/read"))
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            credentials
+                .bot_pushing("other", &on("o/r"))
+                .await
+                .unwrap()
+                .is_none()
+        );
 
         // The same name on another host, or on GitHub, is another repository, however much the token reaches.
         let mut more = bot.clone();
         more.config["more_repositories"] = json!(true);
-        assert_eq!(token_reaches(&more, "Git.Example.com/o/new"), Some(on("o/new")));
+        assert_eq!(
+            token_reaches(&more, "Git.Example.com/o/new"),
+            Some(on("o/new"))
+        );
         assert_eq!(bot_pushes(&more, &on("o/new")), Some(on("o/new")));
-        assert_eq!(bot_pushes(&more, &on("o/read")), None, "listed, and not to push to");
+        assert_eq!(
+            bot_pushes(&more, &on("o/read")),
+            None,
+            "listed, and not to push to"
+        );
         for token in [&bot, &more] {
-            for other in ["git.other.com/o/r", "o/r", "github.com/o/r", "git.example.com/o/r/x"] {
+            for other in [
+                "git.other.com/o/r",
+                "o/r",
+                "github.com/o/r",
+                "git.example.com/o/r/x",
+            ] {
                 assert_eq!(token_reaches(token, other), None, "{other}");
                 assert_eq!(bot_pushes(token, other), None, "{other}");
             }
@@ -585,11 +696,36 @@ mod tests {
         let id = bot.id.to_string();
         assert!(credentials.github_user("dev", &id).await.unwrap().is_none());
         assert!(credentials.github_as("dev", Some(&id)).await.is_err());
-        assert!(credentials.forge_for("dev", "o/r", Some(&id)).await.is_err());
-        assert!(credentials.forge_for("dev", "git.other.com/o/r", Some(&id)).await.is_err());
-        assert!(credentials.forge_for("dev", &on("o/r"), None).await.is_err());
-        assert!(credentials.forge_for("other", &on("o/r"), Some(&id)).await.is_err());
-        assert!(credentials.forge_for("dev", &on("o/r"), Some(&id)).await.is_ok());
+        assert!(
+            credentials
+                .forge_for("dev", "o/r", Some(&id))
+                .await
+                .is_err()
+        );
+        assert!(
+            credentials
+                .forge_for("dev", "git.other.com/o/r", Some(&id))
+                .await
+                .is_err()
+        );
+        assert!(
+            credentials
+                .forge_for("dev", &on("o/r"), None)
+                .await
+                .is_err()
+        );
+        assert!(
+            credentials
+                .forge_for("other", &on("o/r"), Some(&id))
+                .await
+                .is_err()
+        );
+        assert!(
+            credentials
+                .forge_for("dev", &on("o/r"), Some(&id))
+                .await
+                .is_ok()
+        );
 
         assert_eq!(
             bot.acting_params(),
@@ -601,7 +737,13 @@ mod tests {
     #[sqlx::test(migrator = "sloppod_db::db::MIGRATOR")]
     async fn a_tokens_reach_is_read_again(db: PgPool) {
         let (credentials, repos) = world(&db, &[("o/r", false), ("o/x", true)]).await;
-        let bot = add(&credentials, "bot", json!({"host": HOST, "account": "bot"}), "helper-all").await;
+        let bot = add(
+            &credentials,
+            "bot",
+            json!({"host": HOST, "account": "bot"}),
+            "helper-all",
+        )
+        .await;
         let named = add(
             &credentials,
             "named",
@@ -611,7 +753,14 @@ mod tests {
         .await;
         // Given to the bot since: read for the repository it reached already, and for a new one.
         *repos.lock().unwrap() = vec![("o/r", true), ("o/x", true), ("o/new", true)];
-        assert!(credentials.bot_pushing("dev", "git.example.com/o/r").await.unwrap().is_none(), "just read");
+        assert!(
+            credentials
+                .bot_pushing("dev", "git.example.com/o/r")
+                .await
+                .unwrap()
+                .is_none(),
+            "just read"
+        );
         read_a_while_ago(&db, &bot).await;
         let (fresh, _) = credentials
             .bot_pushing("dev", "git.example.com/o/r")
@@ -655,7 +804,13 @@ mod tests {
     #[sqlx::test(migrator = "sloppod_db::db::MIGRATOR")]
     async fn a_new_token_is_the_same_accounts(db: PgPool) {
         let (credentials, _) = world(&db, &[("o/r", true), ("o/new", true)]).await;
-        let bot = add(&credentials, "bot", json!({"host": HOST, "account": "bot"}), "helper-all").await;
+        let bot = add(
+            &credentials,
+            "bot",
+            json!({"host": HOST, "account": "bot"}),
+            "helper-all",
+        )
+        .await;
         let replace = async |secret: &str, repositories: Option<Value>| {
             credentials
                 .replace_secret("dev", bot.id, secret, false, repositories)
@@ -666,16 +821,25 @@ mod tests {
         let Err(NotReplaced::Invalid(other)) = replace("ada-all", None).await else {
             panic!("another account's token was taken");
         };
-        assert!(other.0.contains("another Forgejo user's (ada)"), "{}", other.0);
+        assert!(
+            other.0.contains("another Forgejo user's (ada)"),
+            "{}",
+            other.0
+        );
         let renewed = replace("helper-renewed", None).await.unwrap();
         assert_eq!(renewed.config["account"], "bot");
         assert_eq!(renewed.config["listed"], false);
         assert_eq!(credentials.reveal(&renewed).unwrap(), "helper-renewed");
         // One made for chosen repositories comes with them.
         assert!(replace("helper-limited", None).await.is_err());
-        let narrowed = replace("helper-limited", Some(json!(["o/new"]))).await.unwrap();
+        let narrowed = replace("helper-limited", Some(json!(["o/new"])))
+            .await
+            .unwrap();
         assert_eq!(narrowed.config["listed"], true);
-        assert_eq!(narrowed.config["repositories"], json!(["git.example.com/o/new"]));
+        assert_eq!(
+            narrowed.config["repositories"],
+            json!(["git.example.com/o/new"])
+        );
         assert_eq!(narrowed.config["account"], "bot");
     }
 }

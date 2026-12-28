@@ -1862,7 +1862,10 @@ impl Credentials {
             tries.retain(|_, at| *at > now - REACH_FRESH_FOR);
             tries.insert(token.id, now);
         }
-        match self.refresh_repository_token(&token.owner, token.id, None).await {
+        match self
+            .refresh_repository_token(&token.owner, token.id, None)
+            .await
+        {
             Ok(Some(Ok(fresh))) => {
                 let repo = reaches(&fresh, wanted);
                 (fresh, repo)
