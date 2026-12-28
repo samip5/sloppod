@@ -136,13 +136,19 @@ async fn a_pull_request_is_proposed_and_opened_on_a_forgejo(db: PgPool) {
 
 #[sqlx::test(migrator = "crate::db::MIGRATOR")]
 async fn a_pull_request_with_nothing_to_propose_or_onto_a_missing_branch_is_refused(db: PgPool) {
-    let (_server, credentials, session) = connected(db, Server::with_repo("o/r")).await;
+    let (server, credentials, session) = connected(db, Server::with_repo("o/r")).await;
     let kind = PullRequest::new(credentials, Arc::new(LocalPushes::default()));
     let missing = kind
         .prepare(&session, json!({"title": "Change it", "body": ""}))
         .await
         .unwrap_err();
     assert!(missing.0.contains("push it first"), "{}", missing.0);
+    server.branch("o/r", OWN, &server.head("o/r", "main"));
+    let empty = kind
+        .prepare(&session, json!({"title": "Change it", "body": ""}))
+        .await
+        .unwrap_err();
+    assert!(empty.0.contains("has no commits that aren't on `main`"), "{}", empty.0);
 }
 
 #[sqlx::test(migrator = "crate::db::MIGRATOR")]
