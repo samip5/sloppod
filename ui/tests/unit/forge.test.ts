@@ -42,6 +42,6 @@ test('access tokens are made on the Forgejo at an address, once it is one', () =
   const page = 'https://git.example.com/user/settings/applications';
   assert.equal(accessTokensUrl('https://git.example.com'), page);
   assert.equal(accessTokensUrl(' https://git.example.com/some/repo?x=1 '), page);
-  for (const address of ['', 'git.example.com', 'https://', 'https://git', 'http://git.example.com', 'javascript://git.example.com/%0aalert(1)'])
+  for (const address of ['', 'git.example.com', 'https://', 'https://git', 'http://git.example.com', 'https://git.example.com:3000', 'javascript://git.example.com/%0aalert(1)'])
     assert.equal(accessTokensUrl(address), null, address);
 });

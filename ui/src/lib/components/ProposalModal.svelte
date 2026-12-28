@@ -701,10 +701,10 @@
             </div>
             <Text color="muted" size="small">
               {#if grant.branches === 'named'}
-                Approving lets the session push to {grant.repo} the branches it names, each of which you approve, never a
+                Approving lets the session push to {grant.repo}{grant.login ? `, as your bot ${grant.login},` : ''} the branches it names, each of which you approve, never a
                 <span class="font-mono">sloppod/*</span> branch, and propose pull requests from them. Merging stays with you.
               {:else}
-                Approving lets the session push to <span class="font-mono">{grant.branch}</span> on {grant.repo} and propose
+                Approving lets the session push to <span class="font-mono">{grant.branch}</span> on {grant.repo}{grant.login ? ` as your bot ${grant.login}` : ''} and propose
                 pull requests from it. Merging stays with you.
               {/if}
             </Text>

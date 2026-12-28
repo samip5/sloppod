@@ -34,7 +34,7 @@ export const treeUrl = (repo: string, commit: string, path: string): string =>
 export function accessTokensUrl(address: string): string | null {
   try {
     const url = new URL(address.trim());
-    return url.protocol === 'https:' && url.hostname.includes('.') ? `${url.origin}/user/settings/applications` : null;
+    return url.protocol === 'https:' && !url.port && url.hostname.includes('.') ? `${url.origin}/user/settings/applications` : null;
   } catch {
     return null;
   }

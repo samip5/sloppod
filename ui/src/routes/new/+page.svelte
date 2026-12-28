@@ -20,7 +20,7 @@
   import { loadDraft, saveDraft } from '#lib/drafts.ts';
   import { grantableOffers } from '#lib/offered.ts';
   import { refreshedToken } from '#lib/repo-tokens.ts';
-  import { reachedAs, reachedByDefault, tokenChoices, withToken } from '#lib/repos.ts';
+  import { reachedAs, reachedByDefault, throughApp, tokenChoices, withToken } from '#lib/repos.ts';
   import { sessions } from '#lib/sessions.svelte.ts';
   import { costSentence, costShort, linkedRepositories } from '#lib/work.ts';
 
@@ -202,7 +202,7 @@
     if (!matchMedia('(pointer: coarse)').matches) textarea?.focus();
     const listed = api.listRepos().then(
       (list) => {
-        repos = list;
+        repos = throughApp(list);
         listFailed = false;
       },
       () => {

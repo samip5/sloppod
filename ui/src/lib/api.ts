@@ -817,7 +817,8 @@ export type MergePayload = {
   reviewed_sha?: string;
 };
 /** `branches: 'named'`: the session names its own branches there, each granted by a person (ADR 2, 2026-12-10). */
-export type RepoGrantPayload = { repo: string; reason: string; branch: string; branches?: 'session' | 'named' };
+/** `login`: on a Forgejo, the user's bot it's granted as (ADR 40). */
+export type RepoGrantPayload = { repo: string; reason: string; branch: string; branches?: 'session' | 'named'; login?: string };
 /** `work`, where it goes in a work graph once filed, is the session's and kept as it is through edits. */
 export type IssueDraft = { title: string; body: string; labels: string[]; work?: Record<string, unknown> };
 export type IssuesPayload = { repo: string; issues: IssueDraft[] };
@@ -1583,6 +1584,7 @@ export const api = {
   tagSession: (id: string, name: string) => call<Session>('POST', `/sessions/${encodeURIComponent(id)}/tags`, { name }),
   untagSession: (id: string, tag: string) =>
     call<Session>('DELETE', `/sessions/${encodeURIComponent(id)}/tags/${encodeURIComponent(tag)}`),
+  /** What a session can be given without saying who it acts as: the GitHub App's, and what the user's bots can push to. */
   listRepos: () => call<string[]>('GET', '/repos'),
   /** Who we are, and the runtime's version and the commit or tag it was built from, if it knows them. */
   me: () => call<{ user: string; version: string | null; build: string | null; previews?: boolean }>('GET', '/me'),
@@ -1633,9 +1635,10 @@ export const api = {
   createCredential: (body: NewCredential) => call<Credential>('POST', '/credentials', body),
   makeDefaultCredential: (id: string) => call<Credential>('POST', `/credentials/${encodeURIComponent(id)}/default`, {}),
   deleteCredential: (id: string) => call<void>('DELETE', `/credentials/${encodeURIComponent(id)}`),
-  replaceCredentialSecret: (id: string, secret: string, otherAccount = false) =>
+  /** `repositories`, for a Forgejo's: the ones the new token is limited to, or none to have them read from it. */
+  replaceCredentialSecret: (id: string, secret: string, otherAccount = false, repositories?: string[]) =>
     // Not repeated: a ChatGPT login is checked by a refresh, which spends its refresh token.
-    call<Credential>('PUT', `/credentials/${encodeURIComponent(id)}/secret`, { secret, other_account: otherAccount }, { repeatable: false }),
+    call<Credential>('PUT', `/credentials/${encodeURIComponent(id)}/secret`, { secret, other_account: otherAccount, repositories }, { repeatable: false }),
   /** Reads again what one of the user's GitHub or Forgejo tokens reaches, keeping the credential. */
   refreshCredential: (id: string) => call<Credential>('POST', `/credentials/${encodeURIComponent(id)}/refresh`, {}),
   /** Uses one of a ChatGPT login's resets; `redeemRequestId` is made once per confirm and sent again on every retry, so it's safe to repeat. */

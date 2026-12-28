@@ -1706,7 +1706,7 @@ async function agentScript(session, turn, prompt) {
   }
 
   if (!session.data.repo && /request a repository/i.test(prompt)) {
-    const repo = availableRepos().at(-1) ?? REPOS.at(-1);
+    const repo = botRepos().find((name) => prompt.includes(name)) ?? availableRepos().at(-1) ?? REPOS.at(-1);
     const reason = 'The change you asked for lives in that repository, and this session has none yet.';
     await step(2);
     await say("This session has no repository yet, so I'll ask for write access to one.");
@@ -1965,12 +1965,13 @@ function createProposal(session, { draft = false, skipped = false } = {}) {
 }
 
 function createRepoGrant(session, repo, reason) {
+  const bot = botOf(repo);
   const proposal = {
     id: randomUUID(),
     session_id: session.data.id,
     kind: 'sloppod.repo.grant',
     status: 'pending',
-    payload: { repo, reason, branch: sessionBranch(session) },
+    payload: { repo, reason, branch: sessionBranch(session), ...(bot ? { credential: bot.id, login: bot.config.login } : {}) },
     created_at: now(),
   };
   proposals.set(proposal.id, proposal);
@@ -2308,7 +2309,10 @@ const suggestion = (repo, from = repo ? 'message' : null) => {
 };
 
 /** The user's bot that reaches a repository on a Forgejo, which a session can get it through without being asked who to act as (ADR 40). */
-const botOf = (repo) => credentials.find((c) => c.kind === 'forgejo' && c.config.account === 'bot' && c.config.repositories.includes(repo));
+const botOf = (repo) => credentials.find((c) => c.kind === 'forgejo' && c.config.account === 'bot' && c.config.writable.includes(repo));
+
+/** What the user's bots can push to on their Forgejos: listed, and suggested, beside the App's. */
+const botRepos = () => credentials.filter((c) => c.kind === 'forgejo' && c.config.account === 'bot').flatMap((c) => c.config.writable);
 
 /** How long a suggestion takes, so a test can see the pending hint and a later suggestion overtaking an edit. */
 const suggestDelay = 60;
@@ -2317,8 +2321,7 @@ const suggestDelay = 60;
 const defaultTitle = (prompt) => prompt.trim().split('\n')[0].slice(0, 60).trim();
 
 function deriveRepo(prompt, also = []) {
-  const bots = credentials.filter((c) => c.kind === 'forgejo' && c.config.account === 'bot').flatMap((c) => c.config.repositories);
-  const repos = [...availableRepos(), ...bots, ...also.filter((repo) => !availableRepos().some((r) => r.toLowerCase() === repo.toLowerCase()))];
+  const repos = [...availableRepos(), ...botRepos(), ...also.filter((repo) => !availableRepos().some((r) => r.toLowerCase() === repo.toLowerCase()))];
   const full = repos.find((repo) => prompt.includes(repo));
   if (full) return full;
   const bare = repos.filter((repo) => new RegExp(`\\b${repo.split('/').at(-1)}\\b`, 'i').test(prompt));
@@ -2943,7 +2946,7 @@ async function handleApi(req, res, url) {
     return upload(req, res, url, session.data.id);
   }
 
-  if (parts[0] === 'repos' && parts.length === 1 && method === 'GET') return json(res, 200, availableRepos());
+  if (parts[0] === 'repos' && parts.length === 1 && method === 'GET') return json(res, 200, [...availableRepos(), ...botRepos()]);
   if (parts[0] === 'me' && parts.length === 1 && method === 'GET') {
     return json(res, 200, { user: req.headers['x-forwarded-user'] ?? 'bo0tzz', ...runtimeBuild, previews: !previewsOff });
   }
@@ -4020,6 +4023,11 @@ function approve(proposal, body, decidedBy) {
   } else if (proposal.kind === 'sloppod.repo.grant') {
     proposal.status = 'executed';
     if (session) grantRepo(session, proposal.payload.repo);
+    const bot = credentials.find((c) => c.id === proposal.payload.credential);
+    if (session && bot) {
+      actAsToken(session.data.grants.find((g) => g.capability === 'repo' && g.params.repo === proposal.payload.repo), bot);
+      session.broadcast();
+    }
     notice = `You now have write access to ${proposal.payload.repo} on ${proposal.payload.branch}.`;
     ack = `Thanks, I can push to ${proposal.payload.repo} now.`;
   } else {
@@ -4388,10 +4396,11 @@ function forgejoHost(address) {
 }
 
 /** What a stored token's forge says of it now; for a Forgejo's, with what the user said of it kept. */
-function inspectAgain(credential, secret) {
+function inspectAgain(credential, secret, named) {
   if (credential.kind !== 'forgejo') return inspectUserToken(secret);
-  const { host, account, login, repositories, listed } = credential.config;
-  return inspectForgejoToken(secret, { host, account, ...(listed ? { login, repositories } : {}) });
+  const { host, account, login, listed } = credential.config;
+  const repositories = named ?? (listed ? credential.config.repositories : []);
+  return inspectForgejoToken(secret, { host, account, ...(repositories.length ? { login, repositories } : {}) });
 }
 
 function addCredential({ kind, name, config }) {
@@ -4512,7 +4521,7 @@ async function handleCredentials(req, res, parts) {
       credential.config = { ...credential.config, account_id: account };
     }
     if (credential.kind === 'forgejo') {
-      const inspected = inspectAgain(credential, body.secret.trim());
+      const inspected = inspectAgain(credential, body.secret.trim(), body.repositories);
       if (inspected.error) return json(res, 400, { error: inspected.error });
       if (inspected.config.login !== credential.config.login) return json(res, 400, { error: `this token is ${inspected.config.login}'s, not ${credential.config.login}'s` });
       credential.config = inspected.config;

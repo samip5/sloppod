@@ -137,6 +137,8 @@
   const replaceable = $derived(spec.kind !== 'oauth');
   let replacingFor = $state<string | null>(null);
   let newSecret = $state('');
+  /** For a Forgejo's token: the repositories the new one is limited to, at first those the user named before. */
+  let newRepositories = $state('');
   let replaceError = $state<string | null>(null);
   let replacing = $state(false);
   /**
@@ -149,8 +151,16 @@
   function closeReplace() {
     replacingFor = null;
     newSecret = '';
+    newRepositories = '';
     replaceError = null;
     otherAccountFor = null;
+  }
+
+  function openReplace(credential: Credential) {
+    closeReplace();
+    replacingFor = credential.id;
+    const { listed, repositories } = credential.config as Partial<ForgejoConfig>;
+    if (spec.kind === 'forgejo' && listed) newRepositories = (repositories ?? []).join('\n');
   }
 
   /** Gives the credential a new secret in place, so the sessions and grants naming it keep it. */
@@ -161,7 +171,12 @@
     replaceError = null;
     otherAccountFor = null;
     try {
-      await api.replaceCredentialSecret(credential.id, secret, otherAccountToo);
+      await api.replaceCredentialSecret(
+        credential.id,
+        secret,
+        otherAccountToo,
+        spec.kind === 'forgejo' ? typedNames(newRepositories) : undefined,
+      );
       toastManager.success(`Replaced ${credential.name}'s ${spec.secret.label.toLowerCase()}`);
       closeReplace();
       await onChanged();
@@ -178,10 +193,10 @@
   $effect(() => {
     if (linkOpened) return;
     const wanted = new URLSearchParams(location.search).get('replace');
-    if (wanted && credentials.some((credential) => credential.id === wanted)) {
+    const credential = credentials.find((candidate) => candidate.id === wanted);
+    if (credential) {
       linkOpened = true;
-      closeReplace();
-      replacingFor = wanted;
+      openReplace(credential);
     }
   });
 
@@ -292,10 +307,7 @@
                 variant={credential.rejected ? 'filled' : 'ghost'}
                 color={credential.rejected ? 'primary' : 'secondary'}
                 disabled={replacing}
-                onclick={() => {
-                  closeReplace();
-                  replacingFor = credential.id;
-                }}
+                onclick={() => openReplace(credential)}
               >
                 Replace {spec.secret.label.toLowerCase()}
               </Button>
@@ -351,6 +363,14 @@
                   <PasswordInput bind:value={newSecret} autocomplete="off" />
                 {/if}
               </Field>
+              {#if spec.kind === 'forgejo'}
+                <Field
+                  label="Repositories"
+                  description="For a token limited to chosen repositories: the ones it was made for, one a line. Leave it empty for any other token."
+                >
+                  <Textarea bind:value={newRepositories} rows={3} class="font-mono text-xs" placeholder="owner/name" spellcheck="false" />
+                </Field>
+              {/if}
               {#if replaceError}
                 <Alert color="danger" size="small">{replaceError}</Alert>
               {/if}

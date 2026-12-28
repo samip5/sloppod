@@ -24,7 +24,7 @@
   import RepoGrantRows from './RepoGrantRows.svelte';
   import type { RepoRow, TokenChoice } from './StartingCard.svelte';
   import { refreshedToken } from '#lib/repo-tokens.ts';
-  import { tokenChoices, withToken } from '#lib/repos.ts';
+  import { throughApp, tokenChoices, withToken } from '#lib/repos.ts';
   import PhaseBadge from './PhaseBadge.svelte';
 
   /**
@@ -140,7 +140,7 @@
       // Without the App's list, a repository can still be given to a token.
       api.listRepos().then(
         (listed) => {
-          appRepos = listed;
+          appRepos = throughApp(listed);
           appReposError = null;
         },
         (e) => {

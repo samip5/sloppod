@@ -27,6 +27,10 @@ export function boardHref(repo: string): string {
   return `/repos/${repo.split('/').map(encodeURIComponent).join('/')}`;
 }
 
+/** Of the repositories a session can be given without saying who it acts as (`GET /repos`), the ones it gets through the
+ * GitHub App; the rest are on a Forgejo, as a bot of the user's, whose token offers them. */
+export const throughApp = (repos: string[]): string[] => repos.filter((repo) => forgeHost(repo) === null);
+
 /** The user's credentials a repository can be granted with, beside the GitHub App: GitHub tokens, then Forgejo's. */
 export function tokenChoices(credentials: Credential[]): TokenChoice[] {
   return (['github-user', 'forgejo'] as const).flatMap((kind) =>
@@ -91,7 +95,8 @@ export function reachedAs(token: TokenChoice, repo: string): string | null {
 
 /**
  * The first of `wanted` that a session gets without the user choosing who it acts as there: through the GitHub App,
- * which reaches `appRepos`, or as a bot of theirs (ADR 40), whose token it then names. Never as a person.
+ * which reaches `appRepos`, or as a bot of theirs that can push there (ADR 40), whose token it then names. Never as a
+ * person.
  */
 export function reachedByDefault(
   wanted: string[],
@@ -104,7 +109,7 @@ export function reachedByDefault(
     const app = appRepos.find(same);
     if (app) return { repo: app };
     for (const bot of bots) {
-      const repo = bot.repositories.find(same);
+      const repo = bot.writable?.find(same);
       if (repo) return { repo, credential: bot.id };
     }
   }

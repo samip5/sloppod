@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Credential } from '../../src/lib/api.ts';
-import { attribution, boardHref, namePlaceholder, reachedAs, reachedByDefault, tokenChoices, typedNames } from '../../src/lib/repos.ts';
+import { attribution, boardHref, namePlaceholder, reachedAs, reachedByDefault, throughApp, tokenChoices, typedNames } from '../../src/lib/repos.ts';
 
 const credential = (id: string, kind: Credential['kind'], config: Record<string, unknown>): Credential => ({
   id,
@@ -68,7 +68,13 @@ test('a repository is reached by default through the App or as a bot, never as a
   });
   assert.deepEqual(reachedByDefault(['o/r', 'A/B'], ['a/b'], tokens), { repo: 'a/b' });
   assert.equal(reachedByDefault(['o/r'], ['a/b'], tokens), null);
+  // Only where the bot can push, as the runtime has it.
+  assert.equal(reachedByDefault(['git.example.com/forge/docs'], [], tokens), null);
   assert.equal(reachedByDefault(['git.example.com/forge/tools'], [], tokenChoices([forgejo('me', 'personal')])), null);
+});
+
+test("the App isn't offered what a bot reaches", () => {
+  assert.deepEqual(throughApp(['o/r', 'git.example.com/o/r']), ['o/r']);
 });
 
 test('typed repositories are told apart by lines, commas or spaces', () => {

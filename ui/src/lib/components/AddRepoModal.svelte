@@ -4,7 +4,7 @@
   import RepoPicker from './RepoPicker.svelte';
   import type { TokenChoice } from './StartingCard.svelte';
   import { refreshedToken } from '#lib/repo-tokens.ts';
-  import { attribution, namePlaceholder, offeredRepositories, reachedAs, tokenChoices, withToken } from '#lib/repos.ts';
+  import { attribution, namePlaceholder, offeredRepositories, reachedAs, throughApp, tokenChoices, withToken } from '#lib/repos.ts';
   import { mdiSourceRepository } from '@mdi/js';
   import { onMount } from 'svelte';
   import { api, type Session } from '#lib/api.ts';
@@ -61,7 +61,7 @@
       })
       .catch(() => {});
     try {
-      repos = await api.listRepos();
+      repos = throughApp(await api.listRepos());
     } catch (e) {
       repos = [];
       error = e instanceof Error ? e.message : String(e);

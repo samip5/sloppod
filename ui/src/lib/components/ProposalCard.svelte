@@ -193,7 +193,7 @@
       </p>
     {:else}
       <p class="text-muted text-xs">
-        Approving lets the session push <span class="font-mono">{payload.branch}</span> to {payload.repo} and propose pull
+        Approving lets the session push <span class="font-mono">{payload.branch}</span> to {payload.repo}{payload.login ? ` as your bot ${payload.login}` : ''} and propose pull
         requests from it. Merging stays with you.
       </p>
     {/if}
