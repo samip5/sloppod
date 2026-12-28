@@ -40,6 +40,7 @@ uuid.workspace = true
 [dev-dependencies]
 sloppod-accounts = { workspace = true, features = ["test-util"] }
 sloppod-db = { workspace = true, features = ["test-util"] }
+sloppod-forgejo = { workspace = true, features = ["test-util"] }
 sloppod-github = { workspace = true, features = ["test-util"] }
 tokio = { workspace = true, features = ["test-util"] }
 

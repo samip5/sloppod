@@ -1123,3 +1123,80 @@ fn another_policy_never_gets_a_forgejo_s_host() {
     );
     assert!(policies.hosts_for(&odd).is_empty());
 }
+
+/// Through the owner's stored credentials and a client's real requests.
+#[sqlx::test(migrator = "sloppod_db::db::MIGRATOR")]
+async fn a_stored_token_goes_only_to_its_own_host_and_calls_off_merges(db: sqlx::PgPool) {
+    use base64::Engine;
+    use sloppod_forgejo::tests::{Fake as Server, HOST as ITS_HOST, LOGIN, TOKEN, serve};
+
+    let server = Server::with_repo("o/r");
+    let old = server.commit("o/r", "main", "start", &[("a", Some("1"))]);
+    server.branch("o/r", "sloppod/s", &old);
+    let new = server.commit("o/r", "sloppod/s", "more", &[("a", Some("2"))]);
+    server.branch("o/r", "renovate/x", &new);
+    let number = server.open_pull("o/r", "sloppod/s", "main");
+    server.pull("o/r", number, |pull| pull.scheduled = Some(json!({})));
+    let (server, client) = serve(server).await;
+
+    let key = base64::engine::general_purpose::STANDARD.encode([7u8; 32]);
+    let vault = sloppod_base::vault::Vault::from_base64(&key).unwrap();
+    let credentials = Credentials::new(db, vault).await.unwrap();
+    let id = credentials
+        .add_forgejo_client("dev", json!({"account": "bot"}), client)
+        .await
+        .to_string();
+    let policy = ForgejoPolicy::new(
+        Arc::new(credentials),
+        Arc::new(LocalPushes::default()),
+        Arc::default(),
+    );
+    let mut session = session(vec![
+        repo("git.example.com/o/r", "rw", Some(&id)),
+        repo("code.example.org/o/r", "rw", Some(&id)),
+    ]);
+    session.grants.push(branch("renovate/x", false));
+    assert_eq!(ITS_HOST, HOST);
+
+    let api = Got::Token(format!("token {TOKEN}"));
+    let pair = base64::engine::general_purpose::STANDARD.encode(format!("{LOGIN}:{TOKEN}"));
+    let git = Got::Token(format!("Basic {pair}"));
+    let issues = get("/api/v1/repos/O/R/issues");
+    assert_eq!(decide(&policy, &session, &issues).await, api);
+    let update = [("refs/heads/sloppod/s", old.as_str(), new.as_str())];
+    let elsewhere = |request: HttpRequest| HttpRequest {
+        host: "code.example.org".into(),
+        ..request
+    };
+    for request in [
+        elsewhere(get("/api/v1/repos/o/r/issues")),
+        elsewhere(get("/o/r.git/info/refs?service=git-upload-pack")),
+        elsewhere(push(&update)),
+    ] {
+        let got = decide(&policy, &session, &request).await;
+        assert!(
+            refused(&got, "is for git.example.com, not code.example.org"),
+            "{}: {got:?}",
+            request.path
+        );
+    }
+    let mut others = session.clone();
+    others.owner = "someone".into();
+    let got = decide(&policy, &others, &issues).await;
+    assert!(refused(&got, "is gone"), "{got:?}");
+
+    let got = decide(&policy, &session, &push(&update)).await;
+    assert!(
+        refused(&got, &format!("git.example.com/o/r#{number}")),
+        "{got:?}"
+    );
+    assert!(server.pull("o/r", number, |pull| pull.scheduled.is_none()));
+    assert_eq!(decide(&policy, &session, &push(&update)).await, git);
+
+    // A granted branch moved back to where it was, which only the Forgejo knows is no fast-forward, and forward.
+    let back = push(&[("refs/heads/renovate/x", &new, &old)]);
+    let got = decide(&policy, &session, &back).await;
+    assert!(refused(&got, "isn't a fast-forward"), "{got:?}");
+    let forward = push(&[("refs/heads/renovate/x", &old, &new)]);
+    assert_eq!(decide(&policy, &session, &forward).await, git);
+}
